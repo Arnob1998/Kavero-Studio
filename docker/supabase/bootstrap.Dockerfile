@@ -11,5 +11,6 @@ RUN apt-get update \
 COPY scripts/bootstrap-compose-supabase.mjs ./scripts/bootstrap-compose-supabase.mjs
 COPY supabase/schema.sql ./supabase/schema.sql
 COPY supabase/local-foundation.sql ./supabase/local-foundation.sql
+COPY supabase/migrations/ ./supabase/migrations/
 
 CMD ["node", "scripts/bootstrap-compose-supabase.mjs"]
