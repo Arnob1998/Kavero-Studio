@@ -6,6 +6,14 @@
 
 Generate with your own models, create on an AI-assisted canvas, and keep every file under your control.
 
+### Watch the introduction
+
+<a href="https://www.youtube.com/watch?v=Vky86geEtno">
+  <img src="https://img.youtube.com/vi/Vky86geEtno/hqdefault.jpg" alt="Watch Intro to Kavero Studio on YouTube" width="640" />
+</a>
+
+### Project demo
+
 <img src="demo/kavero-trailer.webp" alt="Kavero Studio product demo" width="100%" />
 
 </div>
