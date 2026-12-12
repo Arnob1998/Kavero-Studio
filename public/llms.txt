@@ -1,0 +1,15 @@
+# Kavero Studio
+
+> Open-source AI-assisted visual design canvas where creators, founders, and builders bring their own models, keep control of their files, and run a local-first Docker + Supabase stack.
+
+## Core Links
+- Live Site: https://www.kavero.studio/
+- Source Repository: https://github.com/Arnob1998/Kavero-Studio
+- Public Homepage: https://www.kavero.studio/
+- App Launcher: https://www.kavero.studio/dashboard
+
+## Key Capabilities
+- **Visual Canvas**: Create designs with text, shapes, images, pages, saved assets, and PNG export.
+- **AI Canvas & Generation**: Prompt presets, reference images, layout assistance, segmentation, and image judging.
+- **BYOK & Local Models**: Bring your own API provider keys or run supported local image generation setups without vendor lock-in.
+- **Local-First Setup**: Self-hostable Next.js + Supabase stack runnable via Docker Compose (`pnpm run setup` / `pnpm setup:run`).
