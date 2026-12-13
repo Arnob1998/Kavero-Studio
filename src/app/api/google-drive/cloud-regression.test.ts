@@ -1,3 +1,4 @@
+import { GoogleDriveApiError } from "@/lib/google-drive-errors";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -192,9 +193,22 @@ describe("Google Drive Cloud regression routes", () => {
     });
   });
 
+  it("does not ask for reconnect when the token service is temporarily unavailable", async () => {
+    configureGoogleDriveMocks({ generationCount: 1, driveConnection: activeDriveConnection() });
+    mocks.getGoogleDriveAccessTokenForUser.mockRejectedValueOnce(new Error("service unavailable"));
+    const response = await preflightGET();
+    expect(await response.json()).toMatchObject({ canSave: false, connected: true, reconnectRequired: false, warning: expect.stringContaining("Try again shortly") });
+  });
+
+  it("does not report save readiness when no token is returned", async () => {
+    configureGoogleDriveMocks({ generationCount: 1, driveConnection: activeDriveConnection() });
+    mocks.getGoogleDriveAccessTokenForUser.mockResolvedValueOnce(null);
+    expect(await (await preflightGET()).json()).toMatchObject({ canSave: false, reconnectRequired: true });
+  });
+
   it("preserves Drive token failures and allows saving regardless of generation count", async () => {
     configureGoogleDriveMocks({ generationCount: 1, driveConnection: activeDriveConnection() });
-    mocks.getGoogleDriveAccessTokenForUser.mockRejectedValueOnce(new Error("token expired"));
+    mocks.getGoogleDriveAccessTokenForUser.mockRejectedValueOnce(new GoogleDriveApiError("token expired", 400, "invalid_grant"));
 
     const tokenFailure = await preflightGET();
     expect(await tokenFailure.json()).toEqual({

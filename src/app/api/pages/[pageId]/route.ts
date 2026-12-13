@@ -1,25 +1,28 @@
 import { NextResponse } from "next/server";
 import {
   getCanvasUser,
-  jsonError,
+  jsonError, canvasPayloadError,
   mapPage,
   pagePayloadSchema,
   requireCanvasAccess,
   requireCanvasAdmin,
 } from "@/lib/canvas/api";
 
+import { mutatePages } from "@/modules/canvas/persistence/page-operations";
+
 interface PageRouteContext {
   params: Promise<{ pageId: string }>;
 }
 
 export async function PUT(request: Request, { params }: PageRouteContext) {
-  const user = await getCanvasUser();
+  const user = await getCanvasUser(request);
   if (!user) return jsonError("Unauthorized", 401);
   const access = await requireCanvasAccess(user.id);
   if (access.response) return access.response;
 
   const parsed = pagePayloadSchema.omit({ after_sort_order: true }).safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return jsonError("Invalid page payload.", 400);
+  if (!parsed.success) return canvasPayloadError(parsed.error, "Invalid page payload.");
+  if (!parsed.data.expected_updated_at) return jsonError("Reload this design before saving. A page version is required.", 428);
 
   const { admin, response } = requireCanvasAdmin();
   if (!admin) return response;
@@ -30,22 +33,25 @@ export async function PUT(request: Request, { params }: PageRouteContext) {
   if (parsed.data.canvas_json !== undefined) updatePayload.canvas_json = parsed.data.canvas_json;
   if (parsed.data.metadata !== undefined) updatePayload.metadata = parsed.data.metadata;
 
-  const { data, error } = await admin
+  const update = admin
     .from("canvas_pages")
     .update(updatePayload)
     .eq("id", pageId)
     .eq("user_id", user.id)
-    .select("id, design_id, title, canvas_json, sort_order, metadata, created_at, updated_at")
-    .maybeSingle();
+    .eq("updated_at", parsed.data.expected_updated_at);
+  const { data, error } = parsed.data.return_receipt
+    ? await update.select("id, updated_at").maybeSingle()
+    : await update.select("id, design_id, title, canvas_json, sort_order, metadata, created_at, updated_at").maybeSingle();
 
   if (error) return jsonError("Unable to update page.", 500);
-  if (!data) return jsonError("Not found", 404);
+  if (!data) return jsonError("This page changed or was deleted elsewhere. Download your recovery copy before loading the server version.", 409);
+  if (parsed.data.return_receipt) return NextResponse.json({ id: data.id, updated_at: data.updated_at });
   return NextResponse.json(mapPage(data));
 }
 
 export async function DELETE(request: Request, { params }: PageRouteContext) {
   void request;
-  const user = await getCanvasUser();
+  const user = await getCanvasUser(request);
   if (!user) return jsonError("Unauthorized", 401);
   const access = await requireCanvasAccess(user.id);
   if (access.response) return access.response;
@@ -64,16 +70,5 @@ export async function DELETE(request: Request, { params }: PageRouteContext) {
   if (pageError) return jsonError("Unable to check page.", 500);
   if (!page) return NextResponse.json({ ok: true });
 
-  const { count, error: countError } = await admin
-    .from("canvas_pages")
-    .select("id", { count: "exact", head: true })
-    .eq("design_id", page.design_id)
-    .eq("user_id", user.id);
-
-  if (countError) return jsonError("Unable to check page count.", 500);
-  if ((count ?? 0) <= 1) return jsonError("Cannot delete the last page", 400);
-
-  const { error } = await admin.from("canvas_pages").delete().eq("id", pageId).eq("user_id", user.id);
-  if (error) return jsonError("Unable to delete page.", 500);
-  return NextResponse.json({ ok: true });
+  return mutatePages(admin, { ownerId: user.id, designId: page.design_id, pageId, action: "delete" });
 }

@@ -81,7 +81,7 @@ describe("Gallery image preview URLs", () => {
 
     expect(container.querySelector("img")).toHaveAttribute(
       "src",
-      "/api/gallery/images/image%201%2F2/content",
+      "/api/gallery/images/image%201%2F2/content?preview=640",
     );
   });
 
@@ -97,7 +97,7 @@ describe("Gallery image preview URLs", () => {
 
     expect(container.querySelector("img")).toHaveAttribute(
       "src",
-      "/api/gallery/images/cover%201%2F2/content",
+      "/api/gallery/images/cover%201%2F2/content?preview=640",
     );
   });
 

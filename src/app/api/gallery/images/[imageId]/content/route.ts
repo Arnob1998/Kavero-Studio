@@ -1,3 +1,5 @@
+import { getGoogleDriveAccountId } from "@/lib/google-drive-account";
+import { fetchGoogleDrive, googleDriveResponseError, googleDriveFailure, isGoogleDriveReconnectError as needsDriveReconnect } from "@/lib/google-drive-errors";
 import { NextResponse } from "next/server";
 import { getGoogleDriveAccessTokenForUser, markGoogleDriveReconnectRequired } from "@/lib/google-drive";
 import { createClient } from "@/lib/supabase/server";
@@ -6,6 +8,9 @@ import { getGalleryImageStorageRef } from "@/modules/gallery/utils/gallery-stora
 import { readStorageObject } from "@/modules/storage/dispatch/storage-object-dispatch";
 import { getRuntimeManagedStorageDispatchDependencies } from "@/modules/storage/managed/runtime";
 import type { ReadObjectResult } from "@/modules/storage/storage-provider";
+import { galleryImagePreview, galleryPreviewWidth } from "@/modules/gallery/services/image-preview";
+
+export const runtime = "nodejs";
 
 type GeneratedImageContentRow = {
   id: string;
@@ -58,6 +63,11 @@ export async function GET(
   if (!imageRef) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+  let preview: 320 | 640 | undefined;
+  try { preview = galleryPreviewWidth(_request); }
+  catch { return NextResponse.json({ error: "Invalid preview size." }, { status: 400 }); }
+  if (preview && imageRef.status === "missing") return NextResponse.json({ error: "Image is missing in storage." }, { status: 404 });
+  const previewIdentity = { owner: user.id, image: record.id, source: imageRef };
 
   if (imageRef.providerId !== "google-drive") {
     if (imageRef.providerId === "kavero-managed" || imageRef.providerId === "supabase-storage") {
@@ -67,35 +77,38 @@ export async function GET(
         return NextResponse.json({ error: "Managed storage is not configured." }, { status: 502 });
       }
 
-      const readResult = await readStorageObject({
-        userId: user.id,
-        ref: imageRef,
-        dependencies: dependenciesResult.dependencies,
-      });
-      if (readResult.ok) {
-        return new Response(toResponseBody(readResult.object), {
-          status: 200,
-          headers: {
-            "Content-Type": record.mime_type || readResult.object.mimeType || "image/png",
-            "Cache-Control": "private, max-age=300",
-          },
+      return galleryImagePreview(previewIdentity, preview, async () => {
+        const readResult = await readStorageObject({
+          userId: user.id,
+          ref: imageRef,
+          dependencies: dependenciesResult.dependencies,
         });
-      }
+        if (readResult.ok) {
+          return new Response(toResponseBody(readResult.object), {
+            status: 200,
+            headers: {
+              "Content-Type": record.mime_type || readResult.object.mimeType || "image/png",
+              "Cache-Control": "private, max-age=300",
+            },
+          });
+        }
 
-      if (readResult.reason === "missing") {
-        return NextResponse.json({ error: "Image is missing in storage." }, { status: 404 });
-      }
+        if (readResult.reason === "missing") {
+          return NextResponse.json({ error: "Image is missing in storage." }, { status: 404 });
+        }
 
-      if (readResult.reason === "provider-error") {
-        return NextResponse.json({ error: "Unable to stream stored image." }, { status: 502 });
-      }
+        if (readResult.reason === "provider-error") {
+          return NextResponse.json({ error: "Unable to stream stored image." }, { status: 502 });
+        }
 
-      if (readResult.reason === "backend-not-registered") {
-        return NextResponse.json(
-          { error: "Storage provider is not supported for image streaming yet." },
-          { status: 501 },
-        );
-      }
+        if (readResult.reason === "backend-not-registered") {
+          return NextResponse.json(
+            { error: "Storage provider is not supported for image streaming yet." },
+            { status: 501 },
+          );
+        }
+        return NextResponse.json({ error: "Storage provider is not supported for image streaming yet." }, { status: 501 });
+      });
     }
 
     return NextResponse.json(
@@ -108,46 +121,58 @@ export async function GET(
   let accessToken: string | null = null;
   try {
     accessToken = await getGoogleDriveAccessTokenForUser(user.id);
-  } catch {
-    return NextResponse.json({ error: "Google Drive needs to be reconnected." }, { status: 409 });
+  } catch (error) {
+    const failure = googleDriveFailure(error, "Unable to refresh Google Drive access. Try again shortly.");
+    return NextResponse.json({ error: failure.message }, { status: failure.status });
   }
 
   if (!accessToken) {
     return NextResponse.json({ error: "Google Drive is not connected." }, { status: 409 });
   }
 
-  const driveResponse = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    },
-  );
-
-  if (!driveResponse.ok || !driveResponse.body) {
-    if (driveResponse.status === 404) {
-      await supabase
-        .from("generated_images")
-        .update({ drive_status: "missing" })
-        .eq("id", record.id)
-        .eq("user_id", user.id);
-
-      return NextResponse.json({ error: "Image is missing in Google Drive." }, { status: 404 });
-    }
-
-    if (driveResponse.status === 401 || driveResponse.status === 403) {
-      await markGoogleDriveReconnectRequired(user.id);
-      return NextResponse.json({ error: "Google Drive needs to be reconnected." }, { status: 409 });
-    }
-
-    return NextResponse.json({ error: "Unable to stream Drive image." }, { status: 502 });
+  if (typeof imageRef.metadata?.driveAccountId === "string") {
+    try {
+      if (await getGoogleDriveAccountId(accessToken) !== imageRef.metadata.driveAccountId) return NextResponse.json({ error: "Connect the Google account that originally saved this image." }, { status: 409 });
+    } catch { return NextResponse.json({ error: "Unable to verify the connected Google account. Try again shortly." }, { status: 503 }); }
   }
+  return galleryImagePreview(previewIdentity, preview, async () => {
+    let driveResponse: Response;
+    try {
+      driveResponse = await fetchGoogleDrive(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        },
+      );
+    } catch (error) {
+      const failure = googleDriveFailure(error, "Unable to load Google Drive content. Try again shortly.");
+      return NextResponse.json({ error: failure.message }, { status: failure.status });
+    }
 
-  return new Response(driveResponse.body, {
-    status: 200,
-    headers: {
-      "Content-Type": record.mime_type || driveResponse.headers.get("Content-Type") || "image/png",
-      "Cache-Control": "private, max-age=300",
-    },
+    if (!driveResponse.ok || !driveResponse.body) {
+      if (driveResponse.status === 404) {
+        await supabase
+          .from("generated_images")
+          .update({ drive_status: "missing" })
+          .eq("id", record.id)
+          .eq("user_id", user.id);
+
+        return NextResponse.json({ error: "Image is missing in Google Drive." }, { status: 404 });
+      }
+
+      const driveError = await googleDriveResponseError(driveResponse, "Unable to stream Drive image.");
+      if (needsDriveReconnect(driveError)) await markGoogleDriveReconnectRequired(user.id);
+      const failure = googleDriveFailure(driveError, "Unable to stream Drive image.");
+      return NextResponse.json({ error: failure.message }, { status: failure.status });
+    }
+
+    return new Response(driveResponse.body, {
+      status: 200,
+      headers: {
+        "Content-Type": record.mime_type || driveResponse.headers.get("Content-Type") || "image/png",
+        "Cache-Control": "private, max-age=300",
+      },
+    });
   });
 }
 

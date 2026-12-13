@@ -1,0 +1,15 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { generationSaveRequest } from "./save-api";
+const mocks=vi.hoisted(()=>({user:vi.fn(),load:vi.fn(),attempt:vi.fn()}));
+vi.mock("@/lib/supabase/server",()=>({createClient:async()=>({auth:{getUser:mocks.user}})}));
+vi.mock("@/lib/supabase/admin",()=>({createAdminClient:()=>({})}));
+vi.mock("./save-service",()=>({loadSaveOutput:mocks.load,attemptGeneratedSave:mocks.attempt}));
+const id="11111111-1111-4111-8111-111111111111";
+const request=(body:unknown)=>new Request("http://local/api/generation-saves/"+id,{method:"POST",body:JSON.stringify(body)});
+beforeEach(()=>{vi.resetAllMocks();mocks.user.mockResolvedValue({data:{user:{id:"owner"}},error:null});mocks.load.mockResolvedValue({id,output_id:"original-output",owner_id:"owner",state:"failed",size_bytes:3,mime_type:"image/png"});mocks.attempt.mockResolvedValue({status:200,save:{imageId:id,outputId:"original-output",state:"saved"}});});
+it("passes only authenticated ownership and exact original bytes to save-only retry",async()=>{expect((await generationSaveRequest(request({dataUrl:"data:image/png;base64,AQID"}),id,true)).status).toBe(200);expect(mocks.attempt).toHaveBeenCalledWith({},"owner",id,Buffer.from([1,2,3]));});
+it("rejects an unknown/foreign operation before reading bytes",async()=>{mocks.load.mockResolvedValueOnce(null);expect((await generationSaveRequest(request({dataUrl:"huge"}),id,true)).status).toBe(404);expect(mocks.attempt).not.toHaveBeenCalled();});
+it("bounds the request by the registered output size",async()=>{expect((await generationSaveRequest(request({dataUrl:"a".repeat(2000)}),id,true)).status).toBe(413);expect(mocks.attempt).not.toHaveBeenCalled();});
+it("does not accept replacement metadata or mismatched mime data",async()=>{expect((await generationSaveRequest(request({dataUrl:"data:image/jpeg;base64,AQID"}),id,true)).status).toBe(409);expect((await generationSaveRequest(request({dataUrl:"data:image/png;base64,AQID",owner:"foreign"}),id,true)).status).toBe(409);expect(mocks.attempt).not.toHaveBeenCalled();});
+it("returns a terminal save receipt without requiring bytes or resubmitting work",async()=>{mocks.load.mockResolvedValueOnce({id,output_id:"original-output",state:"saved"});expect((await generationSaveRequest(request({}),id,true)).status).toBe(200);expect(mocks.attempt).not.toHaveBeenCalled();});
+it("requires authentication",async()=>{mocks.user.mockResolvedValueOnce({data:{user:null},error:null});expect((await generationSaveRequest(request({}),id,true)).status).toBe(401);expect(mocks.load).not.toHaveBeenCalled();});

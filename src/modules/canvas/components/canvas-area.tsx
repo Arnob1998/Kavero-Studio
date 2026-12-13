@@ -27,6 +27,7 @@ import type { LucideIcon } from "lucide-react";
 import * as fabric from "fabric";
 import { useEditor } from "@/modules/canvas/state/context";
 import { roundSignedRotationDegrees } from "@/modules/canvas/utils/rotation";
+import { canvasFitScale } from "@/modules/canvas/utils/fit-scale";
 import { PageCanvas } from "@/modules/canvas/components/page-canvas";
 import { uploadCanvasAsset } from "@/modules/assets/canvas-assets";
 import {
@@ -143,9 +144,7 @@ export function CanvasArea() {
   useEffect(() => {
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
-    const padding = 120;
-    const availW = wrapper.clientWidth - padding;
-    const fit = Math.min(availW / canvasWidth, 1);
+    const fit = canvasFitScale(wrapper.clientWidth, canvasWidth);
     setFitScale(fit);
     setZoomRaw(0.58);
   }, [canvasWidth, canvasHeight]);
@@ -155,9 +154,7 @@ export function CanvasArea() {
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
     const obs = new ResizeObserver(() => {
-      const padding = 120;
-      const availW = wrapper.clientWidth - padding;
-      const fit = Math.min(availW / canvasWidth, 1);
+      const fit = canvasFitScale(wrapper.clientWidth, canvasWidth);
       setFitScale(fit);
     });
     obs.observe(wrapper);

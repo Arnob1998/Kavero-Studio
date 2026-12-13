@@ -272,7 +272,30 @@ describe("sequence run freeze API", () => {
     expect(response.status).toBe(200);
     expect((await response.json()).sequence).toMatchObject({
       execution: { status: "failed", imageCallsUsed: 1 },
-      attempts: [{ status: "failed", retryable: true, errorCode: "interrupted_attempt" }],
+      attempts: [{ status: "failed", retryable: false, errorCode: "provider_outcome_unknown" }],
     });
   });
+  it("never accepts a client retry flag as proof of non-execution and recovers a late saved original frame", async () => {
+    await POST(post()); const frozen = save.mock.calls[0][0]; load.mockResolvedValueOnce(frozen);
+    await PUT(put({ action: "start", sequenceId: frozen.id, expectedVersion: 1 }));
+    const running = save.mock.calls.at(-1)?.[0], attemptId = "77777777-7777-4777-8777-777777777777";
+    load.mockResolvedValueOnce(running);
+    await PUT(put({ action: "attempt-start", sequenceId: frozen.id, expectedVersion: 2, frameId: "frame-1", attemptId }));
+    const attempting = save.mock.calls.at(-1)?.[0]; load.mockResolvedValueOnce(attempting);
+    const failure = await PUT(put({ action: "attempt-failure", sequenceId: frozen.id, expectedVersion: 3, attemptId, errorCode: "network_error", retryable: true }));
+    expect(failure.status).toBe(200); const failed = save.mock.calls.at(-1)?.[0]; expect(failed.attempts[0].retryable).toBe(false);
+    load.mockResolvedValueOnce({ ...failed, execution: { ...failed.execution, status: "running" } });
+    const repeat = await PUT(put({ action: "attempt-start", sequenceId: frozen.id, expectedVersion: failed.version, frameId: "frame-1", attemptId: "88888888-8888-4888-8888-888888888888" }));
+    expect(repeat.status).toBe(409);
+    const plan = failed.planRevisions[0];
+    load.mockResolvedValueOnce(failed);
+    maybeSingle.mockResolvedValueOnce({ data: { id: "saved-run", settings: { sequenceContext: { sequenceId: frozen.id, planRevisionId: plan.id, frameId: "frame-1", framePosition: 1, attemptId, referenceIds: ["reference-1"], sourceOutputIds: [] } } }, error: null });
+    maybeSingle.mockResolvedValueOnce({ data: { id: "saved-original-image" }, error: null });
+    const recovered = await PUT(put({ action: "recover", sequenceId: frozen.id, expectedVersion: failed.version }));
+    expect(recovered.status).toBe(200);
+    const restored = (await recovered.json()).sequence;
+    expect(restored.execution.imageCallsUsed).toBe(1); expect(restored.outputs[0].generatedImageId).toBe("saved-original-image");
+    expect(restored.attempts).toHaveLength(1); expect(restored.attempts[0]).toMatchObject({ id: attemptId, status: "succeeded" });
+  });
+
 });

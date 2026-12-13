@@ -1,4 +1,7 @@
+import type { GenerationSaveRecovery } from "./persistence/save-contract";
 export interface PromptPreset {
+  updatedAt?: string;
+  referencesLoaded?: boolean;
   id: string;
   name: string;
   thumbnailIcon: PromptThumbnailIcon;
@@ -18,7 +21,7 @@ export interface PromptTemplateRecord {
   name: string;
   prompt: string;
   thumbnail_icon: PromptThumbnailIcon | null;
-  reference_images: PresetReferenceImage[] | null;
+  reference_images?: PresetReferenceImage[] | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -35,6 +38,7 @@ export interface ReferenceImage {
 }
 
 export interface PresetReferenceImage {
+  assetId?: string;
   dataUrl?: string;
   src?: string;
   mimeType: ReferenceImage["mimeType"];
@@ -53,6 +57,8 @@ export interface GeneratedImage {
 export type SettingKey = "model" | "count" | "thinking" | "aspect" | "quality" | "providerQuality" | "background";
 
 export interface GenerationRun {
+  ownerId?: string;
+  saveRecovery?: GenerationSaveRecovery;
   id: string;
   prompt: string;
   model: string;
@@ -70,6 +76,7 @@ export interface GenerationRun {
 }
 
 export interface GenerateApiResponse {
+  saveRecovery?: GenerationSaveRecovery;
   model: string;
   modelLabel: string;
   kind: "image";

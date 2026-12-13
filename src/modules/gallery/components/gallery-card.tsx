@@ -1,6 +1,6 @@
 import { Calendar, ExternalLink, Sparkles } from "lucide-react";
 import type { GalleryFolder, GalleryImage } from "../types";
-import { getGalleryImageContentUrl } from "../utils/gallery-image-content-url";
+import { getGalleryImagePreviewUrl } from "../utils/gallery-image-content-url";
 import { getGalleryImageDisplayStatus } from "../utils/gallery-image-status";
 import { MissingDriveImage } from "./missing-drive-image";
 import { GalleryImageActions } from "./gallery-image-actions";
@@ -16,7 +16,9 @@ export function GalleryCard({ image, folder }: { image: GalleryImage; folder: Ga
         {displayStatus.canPreview ? (
           <img
             className="max-h-full w-full object-contain transition duration-300 group-hover:scale-[1.015]"
-            src={getGalleryImageContentUrl(image.id)}
+            src={getGalleryImagePreviewUrl(image.id)}
+            loading="lazy"
+            decoding="async"
             alt=""
           />
         ) : (

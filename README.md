@@ -264,6 +264,35 @@ Azure OpenAI orchestration and image generation use independent logical configur
 
 OpenAI orchestration offers stable Kavero aliases for `gpt-5.6`, `gpt-5.6-sol`, `gpt-5.6-terra`, and `gpt-5.6-luna`.
 
+### Updating an existing database
+
+Apply the [canvas integrity migration](supabase/migrations/202612120001_canvas_integrity.sql) and [prompt reference storage migration](supabase/migrations/202612120002_prompt_reference_storage.sql) before running the updated application against an existing database. Both the local Supabase and Docker Compose bootstrap scripts include these migrations. They add transactional page operations, protection for the last page, and owned prompt reference files.
+
+Apply the [library reads migration](supabase/migrations/202612120003_library_reads.sql) for library totals, prompt search and pagination indexes. It is included in both bootstrap paths.
+
+Apply the [generated-save contract](supabase/migrations/202612130001_generation_save_contract.sql), then its [multi-output compatibility update](supabase/migrations/202612130002_generation_save_variants.sql), before using save retries or deleting Gallery files with this version. Both bootstrap paths include them. Save retries reuse the original output and destination, without another model call. Pending image bytes are kept in this browser by account; download the images if browser recovery reports a storage failure. Clear browser data only after saving or exporting any retained results.
+
+Apply the [generation submission contract](supabase/migrations/202612130003_generation_submissions.sql) after those two migrations **before generating with this version**. Both bootstrap paths include it; an existing installation must upgrade first. Missing submission tracking fails closed before provider dispatch. API clients must supply a stable `clientRunId` (missing ID returns 400); Studio's normal, edit and sequence requests already supply it. Repeating that owner-scoped ID returns 409 without another model call; different parameters under the same ID also conflict. Use a new ID only for a deliberate new generation. Requests are fingerprinted without storing prompts, credentials or image bodies in submission receipts.
+
+Dispatched receipts are never expired into retry permission. Lost dispatch acknowledgements, process termination and network failures may leave work unknown even when no paid call actually began. Output/save IDs are fixed by the submission, and deleting Gallery history does not release the submission ID. Minimal dispatch/hash receipts remain until account deletion; no automatic receipt pruning is installed. The browser retains owner-scoped submission IDs in IndexedDB before dispatch. After an interruption or refresh, **Check previous generation** checks status without another generation request; **Open saved images** reads confirmed Gallery originals. Status checks never regenerate or recreate deleted history. A new normal generation/edit gets a fresh UUID only when explicitly submitted. If browser identity storage is unavailable, generation stops before provider work. Sequence recovery may accept an original matching saved frame, but missing history or elapsed time never permits retrying an uncertain paid frame. Save-only recovery continues through the existing generated-save contract.
+
+
+Reload open browser tabs after upgrading so saves include the server version they started from. Conflicting saves retain a local recovery copy. Older browser drafts without account information remain stored locally and are not automatically restored into a signed-in account.
+
+Saved prompt lists load reference images on demand. Reload older tabs before editing saved prompt references so their updates include the version loaded by the editor.
+
+New prompt images use the configured storage provider. Managed storage uses the private `kavero-prompt-references` bucket or the configured local filesystem backend. Connected storage uses the user's existing Kavero Drive folder. Text-only prompts need no storage connection, and older inline references remain readable without a backfill.
+
+Unused uploaded references become eligible for cleanup after 24 hours. Opening the prompt library, saving or deleting prompts requests a bounded cleanup batch. Shared files stay while any saved prompt uses them. Interrupted or failed cleanup is retried on later activity. Uploads with an unconfirmed file receipt are retained for reconciliation.
+
+Libraries load 24 records at a time with Load more controls. This does not limit how many records an account can keep. Prompt search covers saved names and text across the library. Asset selection applies to loaded items, and the usage cards show full-library totals.
+
+Design/template lists and saved prompt summaries reuse browser-memory results for 60 seconds after account verification. Confirmed changes invalidate affected lists, and account changes clear private results. List reads do not automatically retry or refresh on focus/reconnect; focus verifies account identity separately. Canvas drafts, editable design documents, prompt image details and generation/save recovery use their existing systems. Use the design library's Refresh control for an immediate fresh list; reloading clears the memory cache.
+
+Gallery cards load lazy 640px WebP previews through the authorized image-content route. Original downloads keep the same URL and bytes. Preview results stay in a bounded process-local memory cache for 60 seconds; every request still verifies the signed-in owner and image row, and Drive checks retain the original-account requirement. The first request reads the full original; another server process or an expired cache reads it again. Preview decoding accepts PNG/JPEG/WebP up to 32 MiB and 16,777,216 pixels, with two active operations and sixteen queued per process. Oversized, unsupported or damaged files may have no preview; their original download remains available. No preview files are uploaded or added to Gallery history.
+
+For API consumers, the design list now returns `{ designs, nextCursor }` with summary fields. Read a design's existing detail route for canvas JSON and pages. Asset and prompt list responses also include `nextCursor`. Cursors are specific to their list and search, and refresh starts a new view of concurrent changes.
+
 ## Kavero Connect (private Windows preview)
 
 Kavero Connect runs image generation on your Windows PC for a paired Kavero account. The website handles requests, downloads and Gallery saving. The companion and the website are separate applications: installing or opening Connect does not start a Kavero website or its database.
@@ -365,6 +394,23 @@ Important envs:
 | `OLLAMA_BASE_URL` | Optional server-side Ollama URL for the LiteLLM gateway. |
 
 The setup CLI keeps existing non-empty values by default, asks before replacing secrets, writes through a backup, and never echoes secrets back to your terminal.
+
+### Standalone generation resource settings
+
+Operators can set the following server-only values in their setup environment file, then restart the app (recreate the app container for Docker):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `KAVERO_GENERATION_CONCURRENCY` | `2` | Active standalone provider calls per Node process, shared across requests; integer 1-64 |
+| `KAVERO_GENERATION_DEADLINE_MS` | `90000` | Queue plus provider-call cancellation deadline in milliseconds |
+| `KAVERO_GENERATION_MAX_BODY_BYTES` | `268435456` | Maximum streamed JSON body bytes (256 MiB) |
+| `KAVERO_GENERATION_MAX_REFERENCE_BYTES` | `167772160` | Combined decoded reference image bytes (160 MiB) |
+
+These are operator resource safeguards, not per-user allowances. Supported output counts remain unchanged; variants wait for admission. Invalid settings fail before provider dispatch. Deadline must be a positive integer at most 2147483647; byte settings accept positive integers up to 1073741824. The request body also has a 30-second read deadline. Configure reverse-proxy/platform request limits and execution duration to accommodate the chosen settings, queue time and saving; application settings cannot override hosting limits.
+
+Cancellation stops queued work and signals supported transports. An active promise holds its slot until it settles, even after its deadline; an uncooperative transport can therefore stall admission. Aborting a local transport does not prove the remote model stopped or that charges were avoided. Outputs actually returned before settlement are still processed through the existing save path. The deadline covers queue/model execution, not persistence; persistence keeps its separate guards.
+
+Admission covers `/api/generate` in one Node process. Canvas AI, Local/Connect workers, multiple app replicas and gateway-internal retries are outside this semaphore. Application calls are not automatically replayed here; direct Gemini uses one SDK attempt. Durable submission receipts now prevent cross-worker dispatch replay for the same owner/clientRunId; browser/sequence recovery checks owned receipts/saved history without resubmitting unknown paid work. Review any external gateway's retry/fallback policy independently.
 
 ## Commands
 

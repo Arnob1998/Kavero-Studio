@@ -1,4 +1,5 @@
 import { iconNames } from "lucide-react/dynamic";
+import { maxPromptReferenceImageBytes } from "@/modules/templates/prompt-template-limits";
 import type { IconName } from "lucide-react/dynamic";
 import type {
   PresetReferenceImage,
@@ -27,7 +28,7 @@ export const PROMPT_ICON_COLORS = [
 
 export const promptIconNames = iconNames as string[];
 
-export const maxReferenceImageBytes = 7 * 1024 * 1024;
+export const maxReferenceImageBytes = maxPromptReferenceImageBytes;
 
 export function isPromptIconName(value: string): value is IconName {
   return promptIconNames.includes(value);
@@ -55,7 +56,9 @@ export function promptTemplateToPreset(template: PromptTemplateRecord): PromptPr
     thumbnailIcon: normalizePromptIcon(template.thumbnail_icon),
     prompt: template.prompt,
     referenceImages: template.reference_images ?? [],
+    ...(template.reference_images === undefined ? { referencesLoaded: false } : {}),
     persisted: true,
+    ...(template.updated_at ? { updatedAt: template.updated_at } : {}),
   };
 }
 

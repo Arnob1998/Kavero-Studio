@@ -142,4 +142,16 @@ describe("LiteLLM client", () => {
       return true;
     });
   });
+  it("passes caller cancellation without replaying a failed request", async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn<LiteLlmFetch>(async (_url, init) => {
+      expect(init?.signal).toBe(controller.signal);
+      controller.abort();
+      throw new DOMException("Aborted", "AbortError");
+    });
+    const client = createLiteLlmClient({ config, fetchImpl, signal: controller.signal });
+    await expect(client.generateImage({ model: "image", prompt: "test" })).rejects.toThrow();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
 });

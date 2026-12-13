@@ -45,6 +45,7 @@ export const defaultSupabaseStorageBuckets = {
   "canvas-asset": "kavero-canvas-assets",
   "canvas-export": "kavero-canvas-assets",
   "imported-file": "kavero-canvas-assets",
+  "prompt-reference": "kavero-prompt-references",
 } as const satisfies Record<StoragePurpose, string>;
 
 const backendProviderId = "supabase-storage";

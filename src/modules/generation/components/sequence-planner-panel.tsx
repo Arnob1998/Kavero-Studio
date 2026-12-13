@@ -380,7 +380,7 @@ function ExecutionPanel({ plan, execution, onExecute, onCancel, onResume, onRege
         {(execution.status === "partial" || execution.status === "cancelled") && frames.every((frame) => Boolean(frame.acceptedOutputId)) ? (
           <button type="button" className="inline-flex h-8 items-center rounded-lg border border-white/[0.1] px-3 text-[10px] font-extrabold text-white/68" onClick={onKeepPrevious}>Keep previous images</button>
         ) : null}
-        {execution.status === "error" && execution.record.execution.status === "running" ? (
+        {((execution.status === "error" && execution.record.execution.status === "running") || (execution.status === "partial" && !retryable)) ? (
           <button type="button" className="inline-flex h-8 items-center rounded-lg border border-white/[0.1] px-3 text-[10px] font-extrabold text-white/68" onClick={onRecover}>Recover interrupted run</button>
         ) : null}
       </div>

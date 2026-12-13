@@ -4,6 +4,7 @@ export const storagePurposes = [
   "canvas-asset",
   "canvas-export",
   "imported-file",
+  "prompt-reference",
 ] as const;
 
 export type StoragePurpose = (typeof storagePurposes)[number];

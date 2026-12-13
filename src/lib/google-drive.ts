@@ -1,3 +1,5 @@
+import { GoogleDriveApiError, isGoogleDriveReconnectError, fetchGoogleDrive, googleDriveResponseError } from "@/lib/google-drive-errors";
+export { GoogleDriveApiError, isGoogleDriveReconnectError } from "@/lib/google-drive-errors";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const googleDriveScope = "https://www.googleapis.com/auth/drive.file";
@@ -22,23 +24,6 @@ type DriveFileResponse = {
   webContentLink?: string;
 };
 
-type GoogleErrorResponse = {
-  error?: string | { message?: string; code?: number; status?: string };
-  error_description?: string;
-};
-
-export class GoogleDriveApiError extends Error {
-  status: number;
-  code?: string;
-
-  constructor(message: string, status: number, code?: string) {
-    super(message);
-    this.name = "GoogleDriveApiError";
-    this.status = status;
-    this.code = code;
-  }
-}
-
 export type GoogleDriveConnection = {
   id: string;
   user_id: string;
@@ -56,34 +41,12 @@ export type GoogleDriveConnection = {
 };
 
 export type DriveUploadInput = {
+  id?: string;
   name: string;
   mimeType: string;
   data: Buffer | string;
   folderId: string;
 };
-
-function getGoogleErrorMessage(payload: GoogleErrorResponse, fallback: string) {
-  if (typeof payload.error === "string") {
-    return payload.error_description || payload.error || fallback;
-  }
-
-  return payload.error?.message || payload.error_description || fallback;
-}
-
-function getGoogleErrorCode(payload: GoogleErrorResponse) {
-  return typeof payload.error === "string" ? payload.error : payload.error?.status;
-}
-
-export function isGoogleDriveReconnectError(error: unknown) {
-  return (
-    error instanceof GoogleDriveApiError &&
-    (error.status === 401 ||
-      error.status === 403 ||
-      error.code === "invalid_grant" ||
-      error.code === "UNAUTHENTICATED" ||
-      error.code === "PERMISSION_DENIED")
-  );
-}
 
 export function isGoogleDriveMissingError(error: unknown) {
   return error instanceof GoogleDriveApiError && error.status === 404;
@@ -196,7 +159,7 @@ export async function getGoogleUserEmail(accessToken: string) {
 }
 
 export async function createGoogleDriveFolder(accessToken: string, name = googleDriveFolderName) {
-  const response = await fetch("https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink", {
+  const response = await fetchGoogleDrive("https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -208,20 +171,16 @@ export async function createGoogleDriveFolder(accessToken: string, name = google
     }),
   });
 
-  const payload = (await response.json()) as DriveFileResponse & GoogleErrorResponse;
-  if (!response.ok || !payload.id) {
-    throw new GoogleDriveApiError(
-      getGoogleErrorMessage(payload, "Unable to create Google Drive folder."),
-      response.status,
-      getGoogleErrorCode(payload),
-    );
-  }
+  if (!response.ok) throw await googleDriveResponseError(response, "Unable to create Google Drive folder.");
+  const payload = (await response.json()) as DriveFileResponse;
+  if (!payload.id) throw new GoogleDriveApiError("Unable to create Google Drive folder.", response.status);
 
   return payload;
 }
 
 export async function uploadGoogleDriveFile(accessToken: string, input: DriveUploadInput) {
   const metadata = {
+    ...(input.id ? { id: input.id } : {}),
     name: input.name,
     mimeType: input.mimeType,
     parents: [input.folderId],
@@ -243,7 +202,7 @@ export async function uploadGoogleDriveFile(accessToken: string, input: DriveUpl
     `--${boundary}--`,
   ]);
 
-  const response = await fetch(
+  const response = await fetchGoogleDrive(
     "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink,webContentLink",
     {
       method: "POST",
@@ -255,20 +214,15 @@ export async function uploadGoogleDriveFile(accessToken: string, input: DriveUpl
     },
   );
 
-  const payload = (await response.json()) as DriveFileResponse & GoogleErrorResponse;
-  if (!response.ok || !payload.id) {
-    throw new GoogleDriveApiError(
-      getGoogleErrorMessage(payload, "Unable to upload file to Google Drive."),
-      response.status,
-      getGoogleErrorCode(payload),
-    );
-  }
+  if (!response.ok) throw await googleDriveResponseError(response, "Unable to upload file to Google Drive.");
+  const payload = (await response.json()) as DriveFileResponse;
+  if (!payload.id) throw new GoogleDriveApiError("Unable to upload file to Google Drive.", response.status);
 
   return payload;
 }
 
 export async function deleteGoogleDriveFile(accessToken: string, fileId: string) {
-  const response = await fetch(
+  const response = await fetchGoogleDrive(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`,
     {
       method: "DELETE",
@@ -280,7 +234,7 @@ export async function deleteGoogleDriveFile(accessToken: string, fileId: string)
     return;
   }
 
-  throw new GoogleDriveApiError("Unable to delete Google Drive file.", response.status);
+  throw await googleDriveResponseError(response, "Unable to delete Google Drive file.");
 }
 
 export async function revokeGoogleOAuthToken(refreshToken: string) {

@@ -1,4 +1,7 @@
+vi.mock("@/lib/google-drive-account", () => ({ getGoogleDriveAccountId: vi.fn(async () => "different-account") }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import sharp from "sharp";
+import { getGoogleDriveAccountId } from "@/lib/google-drive-account";
 
 const mocks = vi.hoisted(() => ({
   createClient: vi.fn(),
@@ -108,6 +111,51 @@ function context(imageId = "image-1") {
 }
 
 describe("generated image content route", () => {
+  it("authorizes every cached managed preview and refuses deleted rows and signed-out users", async () => {
+    const bytes = await sharp({ create: { width: 800, height: 600, channels: 3, background: "blue" } }).png().toBuffer();
+    const record = imageRow({ id: "cached-managed-preview", drive_file_id: null, storage_ref: {
+      providerId: "kavero-managed", kind: "managed", purpose: "generated-image", objectKey: "preview-object",
+      status: "available", version: 1, metadata: { backendProviderId: "local-filesystem" },
+    } });
+    const client = createSupabaseClient({ record }); mocks.createClient.mockReturnValue(client);
+    mocks.readStorageObject.mockResolvedValue({ ok: true, object: { data: bytes, mimeType: "image/png" } });
+    const previewRequest = () => new Request("http://localhost/api/gallery/images/cached-managed-preview/content?preview=640");
+    for (let i = 0; i < 2; i++) {
+      const response = await GET(previewRequest(), context(record.id));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("image/webp");
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    }
+    expect(client.auth.getUser).toHaveBeenCalledTimes(2);
+    expect(client.__mocks.selectEqUser).toHaveBeenCalledWith("user_id", "user-1");
+    expect(mocks.readStorageObject).toHaveBeenCalledOnce();
+    mocks.createClient.mockReturnValueOnce(createSupabaseClient({ record: null }));
+    expect((await GET(previewRequest(), context(record.id))).status).toBe(404);
+    mocks.createClient.mockReturnValueOnce(createSupabaseClient({ user: null }));
+    expect((await GET(previewRequest(), context(record.id))).status).toBe(401);
+    expect(mocks.readStorageObject).toHaveBeenCalledOnce();
+  });
+  it("rechecks Drive connection and account before serving a cached preview", async () => {
+    const bytes = await sharp({ create: { width: 800, height: 600, channels: 3, background: "green" } }).png().toBuffer();
+    const record = imageRow({ id: "cached-drive-preview", storage_ref: {
+      providerId: "google-drive", kind: "connected", purpose: "generated-image", objectKey: "preview-drive-object",
+      externalId: "preview-drive-object", status: "available", version: 1, metadata: { driveAccountId: "original-account" },
+    } });
+    mocks.createClient.mockReturnValue(createSupabaseClient({ record }));
+    vi.mocked(getGoogleDriveAccountId).mockResolvedValueOnce("original-account");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(bytes))));
+    const previewRequest = () => new Request("http://localhost/api/gallery/images/cached-drive-preview/content?preview=320");
+    expect((await GET(previewRequest(), context(record.id))).status).toBe(200);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect((await GET(previewRequest(), context(record.id))).status).toBe(409);
+    mocks.getGoogleDriveAccessTokenForUser.mockResolvedValueOnce(null);
+    expect((await GET(previewRequest(), context(record.id))).status).toBe(409);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+  it("rejects invalid preview sizes before provider reads", async () => {
+    expect((await GET(new Request("http://localhost/content?preview=99999"), context())).status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled(); expect(mocks.readStorageObject).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     vi.unstubAllGlobals();
@@ -128,6 +176,33 @@ describe("generated image content route", () => {
     );
   });
 
+  it.each([
+    [403, "insufficientFilePermissions", 403, "denied access"],
+    [403, "storageQuotaExceeded", 507, "storage is full"],
+    [403, "userRateLimitExceeded", 429, "temporarily busy"],
+    [429, "rateLimitExceeded", 429, "temporarily busy"],
+  ])("returns actionable HTTP %s / %s without requiring reconnect", async (status, reason, expectedStatus, message) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { errors: [{ reason }] } }, { status, headers: { "Retry-After": "60" } })));
+    const response = await GET(request(), context());
+    expect(response.status).toBe(expectedStatus);
+    expect(await response.json()).toEqual({ error: expect.stringContaining(message) });
+    expect(mocks.markGoogleDriveReconnectRequired).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns a temporary failure when fetching Drive content times out", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new DOMException("deadline", "TimeoutError"); }));
+    const response = await GET(request(), context());
+    expect(response.status).toBe(502);
+    expect(mocks.markGoogleDriveReconnectRequired).not.toHaveBeenCalled();
+  });
+
+  it("refuses to stream a newly account-bound result through another account", async () => {
+    mocks.createClient.mockReturnValueOnce(createSupabaseClient({ record: imageRow({ storage_ref: { providerId: "google-drive", kind: "connected", purpose: "generated-image", objectKey: "pinned-file", externalId: "pinned-file", status: "available", version: 1, metadata: { driveAccountId: "original-account" } } }) }));
+    const response = await GET(request(), context());
+    expect(response.status).toBe(409);
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it("rejects unauthenticated users", async () => {
     mocks.createClient.mockReturnValueOnce(createSupabaseClient({ user: null }));
 
@@ -172,7 +247,7 @@ describe("generated image content route", () => {
     expect(response.headers.get("Cache-Control")).toBe("private, max-age=300");
     expect(globalThis.fetch).toHaveBeenCalledWith(
       "https://www.googleapis.com/drive/v3/files/storage-ref-file?alt=media",
-      { headers: { Authorization: "Bearer drive-token" } },
+      { headers: { Authorization: "Bearer drive-token" }, signal: expect.any(AbortSignal) },
     );
     await expect(response.text()).resolves.toBe("image-bytes");
   });
@@ -273,7 +348,7 @@ describe("generated image content route", () => {
     expect(response.status).toBe(200);
     expect(globalThis.fetch).toHaveBeenCalledWith(
       "https://www.googleapis.com/drive/v3/files/legacy-drive-file?alt=media",
-      { headers: { Authorization: "Bearer drive-token" } },
+      { headers: { Authorization: "Bearer drive-token" }, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -291,7 +366,7 @@ describe("generated image content route", () => {
     expect(response.status).toBe(200);
     expect(globalThis.fetch).toHaveBeenCalledWith(
       "https://www.googleapis.com/drive/v3/files/legacy-drive-file?alt=media",
-      { headers: { Authorization: "Bearer drive-token" } },
+      { headers: { Authorization: "Bearer drive-token" }, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -438,8 +513,8 @@ describe("generated image content route", () => {
     expect(supabase.__mocks.updateEqUser).toHaveBeenCalledWith("user_id", "user-1");
   });
 
-  it("marks Google Drive reconnect required when Drive returns 401 or 403", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
+  it("marks Google Drive reconnect required when Drive returns 401", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 401 })));
 
     const response = await GET(request(), context());
 

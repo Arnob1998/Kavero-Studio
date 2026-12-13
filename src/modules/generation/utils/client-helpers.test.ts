@@ -57,11 +57,18 @@ describe("generation client helpers", () => {
       thumbnailIcon: DEFAULT_PROMPT_ICON,
       referenceImages: [],
       persisted: true,
+      updatedAt: "2026-05-26T00:00:00.000Z",
     });
   });
 
   it("keeps stableScramble deterministic", () => {
     expect(stableScramble(["a", "b", "c", "d", "e"])).toEqual(["d", "a", "c", "e", "b"]);
+  });
+  it("marks list summaries as needing references before edit or apply", () => {
+    expect(promptTemplateToPreset({
+      id: "summary", name: "Summary", prompt: "Draw.", thumbnail_icon: null,
+      sort_order: 0, created_at: "now", updated_at: "now",
+    })).toMatchObject({ referencesLoaded: false, referenceImages: [], persisted: true });
   });
 
   it("formats prompt icon labels and resolves preset image sources", () => {

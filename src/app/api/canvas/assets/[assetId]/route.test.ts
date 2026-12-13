@@ -147,6 +147,27 @@ describe("canvas asset content API", () => {
     setDefaultMocks();
   });
 
+  it.each([
+    [403, "insufficientFilePermissions", 403, "denied access"],
+    [403, "storageQuotaExceeded", 507, "storage is full"],
+    [403, "userRateLimitExceeded", 429, "temporarily busy"],
+    [429, "rateLimitExceeded", 429, "temporarily busy"],
+  ])("returns actionable HTTP %s / %s without requiring reconnect", async (status, reason, expectedStatus, message) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { errors: [{ reason }] } }, { status, headers: { "Retry-After": "60" } })));
+    const response = await GET(new Request("http://localhost/api/canvas/assets/asset-1"), context());
+    expect(response.status).toBe(expectedStatus);
+    expect(await response.json()).toEqual({ error: expect.stringContaining(message) });
+    expect(mocks.markGoogleDriveReconnectRequired).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns a temporary failure when fetching Drive content times out", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new DOMException("deadline", "TimeoutError"); }));
+    const response = await GET(new Request("http://localhost/api/canvas/assets/asset-1"), context());
+    expect(response.status).toBe(502);
+    expect(mocks.markGoogleDriveReconnectRequired).not.toHaveBeenCalled();
+  });
+
   it("rejects unauthenticated users", async () => {
     mocks.getCanvasUser.mockResolvedValueOnce(null);
 
@@ -168,7 +189,7 @@ describe("canvas asset content API", () => {
     );
     expect(fetch).toHaveBeenCalledWith(
       "https://www.googleapis.com/drive/v3/files/ref-drive-file?alt=media",
-      { headers: { Authorization: "Bearer drive-token" } },
+      { headers: { Authorization: "Bearer drive-token" }, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -256,7 +277,7 @@ describe("canvas asset content API", () => {
     expect(response.status).toBe(200);
     expect(fetch).toHaveBeenCalledWith(
       "https://www.googleapis.com/drive/v3/files/legacy-drive-file?alt=media",
-      { headers: { Authorization: "Bearer drive-token" } },
+      { headers: { Authorization: "Bearer drive-token" }, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -268,7 +289,7 @@ describe("canvas asset content API", () => {
     expect(response.status).toBe(200);
     expect(fetch).toHaveBeenCalledWith(
       "https://www.googleapis.com/drive/v3/files/legacy-drive-file?alt=media",
-      { headers: { Authorization: "Bearer drive-token" } },
+      { headers: { Authorization: "Bearer drive-token" }, signal: expect.any(AbortSignal) },
     );
   });
 

@@ -1,16 +1,18 @@
 import { NextResponse } from "next/server";
+import { parseLibraryPage, libraryPage, timeCursorFilter } from "@/lib/library-pagination";
+import { designSummaryColumns, toDesignSummary } from "@/modules/canvas/utils/design-summary";
 import {
   designPayloadSchema,
   getCanvasUser,
-  jsonError,
+  jsonError, canvasPayloadError,
   mapDesign,
   normalizeCanvasJson,
   requireCanvasAccess,
   requireCanvasAdmin,
 } from "@/lib/canvas/api";
 
-export async function GET() {
-  const user = await getCanvasUser();
+export async function GET(request?: Request) {
+  const user = await getCanvasUser(request);
   if (!user) return jsonError("Unauthorized", 401);
   const access = await requireCanvasAccess(user.id);
   if (access.response) return access.response;
@@ -18,24 +20,32 @@ export async function GET() {
   const { admin, response } = requireCanvasAdmin();
   if (!admin) return response;
 
-  const { data, error } = await admin
+  let page;
+  try { page = parseLibraryPage(request, "designs"); }
+  catch { return jsonError("Invalid design page.", 400); }
+  let query = admin
     .from("canvas_designs")
-    .select("id, name, canvas_json, width, height, thumbnail_url, metadata, created_at, updated_at")
+    .select(designSummaryColumns)
     .eq("user_id", user.id)
-    .order("updated_at", { ascending: false });
+    .order("updated_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(page.limit + 1);
+  if (page.cursor) query = query.or(timeCursorFilter("updated_at", page.cursor));
+  const { data, error } = await query;
 
   if (error) return jsonError("Unable to load designs.", 500);
-  return NextResponse.json((data ?? []).map(mapDesign));
+  const result = libraryPage((data ?? []).map(toDesignSummary), page.limit, "designs");
+  return NextResponse.json({ designs: result.items, nextCursor: result.nextCursor }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request: Request) {
-  const user = await getCanvasUser();
+  const user = await getCanvasUser(request);
   if (!user) return jsonError("Unauthorized", 401);
   const access = await requireCanvasAccess(user.id);
   if (access.response) return access.response;
 
   const parsed = designPayloadSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return jsonError("Invalid design payload.", 400);
+  if (!parsed.success) return canvasPayloadError(parsed.error, "Invalid design payload.");
 
   const { admin, response } = requireCanvasAdmin();
   if (!admin) return response;

@@ -1,3 +1,6 @@
+import { beginGenerationSubmission } from "@/modules/generation/services/submission-service";
+import { GenerationAdmissionError, generationExecutionSettings, readGenerationBody, settleGenerationBatch, validateGenerationReferenceBytes, type GenerationExecutionSettings } from "@/modules/generation/services/execution-bounds";
+import type { GenerationSaveRecovery } from "@/modules/generation/persistence/save-contract";
 import { GoogleGenAI } from "@google/genai";
 import { getUserProviderApiKey } from "@/lib/provider-keys";
 import { createClient } from "@/lib/supabase/server";
@@ -59,14 +62,19 @@ type ParsedGenerateInput =
       input: GenerateRequestInput;
       inputReferenceImages: GenerateReferenceImage[];
       references: ValidParsedReference[];
+      execution: GenerationExecutionSettings;
     };
 
 async function parseGenerateInput(request: Request): Promise<ParsedGenerateInput> {
   let body: unknown;
+  let execution: GenerationExecutionSettings;
   try {
-    body = await request.json();
-  } catch {
-    return { response: jsonError("Request body must be valid JSON.") };
+    execution = generationExecutionSettings();
+    body = await readGenerationBody(request, execution.maxBodyBytes);
+  } catch (error) {
+    return { response: error instanceof GenerationAdmissionError
+      ? jsonError(error.message, error.status)
+      : jsonError("Generation request could not be read.", request.signal.aborted ? 408 : 400) };
   }
 
   const parsed = generateRequestSchema.safeParse(body);
@@ -95,9 +103,17 @@ async function parseGenerateInput(request: Request): Promise<ParsedGenerateInput
     };
   }
 
+  try {
+    validateGenerationReferenceBytes(references.map(({ parsed }) => parsed!), execution.maxReferenceBytes);
+  } catch (error) {
+    if (error instanceof GenerationAdmissionError) return { response: jsonError(error.message, error.status) };
+    throw error;
+  }
+
   return {
     input,
     inputReferenceImages,
+    execution,
     references: references.map(({ source, parsed }) => ({
       source,
       parsed: parsed as NonNullable<typeof parsed>,
@@ -250,15 +266,19 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
   const parsed = await parseGenerateInput(request);
   if ("response" in parsed) return parsed.response;
 
-  const { input, inputReferenceImages, references } = parsed;
+  const { input, inputReferenceImages, references, execution } = parsed;
   if (input.modelAlias !== selection.modelAlias) return staleModelSelectionResponse(selection);
   if (getImageModelCapabilitiesByLegacyModel(input.model)?.provider !== "gemini") {
     return jsonError("The selected image model requires the configured model gateway.", 503);
   }
+  const registration = await beginGenerationSubmission(userId, input, { ...selection, transport: "direct-gemini" });
+  if ("response" in registration) return registration.response;
+  const submission = registration.operation;
   const ai = new GoogleGenAI({ apiKey });
 
   const warnings: string[] = [];
   let persistence: { generationId: string; generatedImageIds: string[] } | null = null;
+  let saveRecovery: GenerationSaveRecovery | undefined;
   const fixedResolutionWarning = getModelFixedResolutionWarning(input.model);
   if (fixedResolutionWarning) {
     warnings.push(fixedResolutionWarning);
@@ -266,7 +286,7 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
 
   const runCount = input.count;
 
-  async function generateOne(variant: number) {
+  async function generateOne(variant: number, signal: AbortSignal) {
     const contents: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
       { text: input.prompt },
     ];
@@ -291,7 +311,7 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
     const response = await ai.models.generateContent({
       model: input.model,
       contents,
-      config,
+      config: { ...config, abortSignal: signal, httpOptions: { ...config.httpOptions, retryOptions: { attempts: 1 } } },
     });
 
     const parts = getParts(response);
@@ -309,9 +329,9 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
     return { text, images };
   }
 
-  const settled = await Promise.allSettled(
-    Array.from({ length: runCount }, (_, index) => generateOne(index)),
-  );
+  const settled = await settleGenerationBatch(runCount, request.signal, execution,
+    (index, signal) => submission.runVariant(index, signal, () => generateOne(index, signal)));
+  await submission.cancelQueued();
 
   const failures = settled
     .filter((result): result is PromiseRejectedResult => result.status === "rejected")
@@ -334,7 +354,7 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
     .join("\n\n");
 
   if (failures.length > 0) {
-    warnings.push("One or more generations failed. Please try again.");
+    warnings.push("Some outputs did not complete. Review the received images before starting another generation; active provider work may still be billable.");
   }
 
   if (images.length === 0) {
@@ -346,6 +366,7 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
   try {
     const persistResult = await persistGeneratedImages({
       userId,
+      saveIdentity: submission.saveIdentity(images),
       prompt: input.prompt,
       model: input.model,
       modelLabel: modelLabels[input.model],
@@ -365,6 +386,8 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
       },
     });
 
+    await submission.confirmSaveHandoff();
+    saveRecovery = persistResult.recovery;
     if (persistResult.generationId && persistResult.generatedImageIds.length > 0) {
       persistence = {
         generationId: persistResult.generationId,
@@ -381,10 +404,12 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
     }
   } catch (persistError) {
     console.error("Unable to persist generated images", persistError);
-    warnings.push("Generated images are ready, but Kavero could not save them to Google Drive.");
+    warnings.push("Generated images are ready, but Kavero could not save them to storage.");
   }
 
+  if (submission.warning) warnings.push(submission.warning);
   return Response.json({
+    submissionId: submission.id,
     model: input.model,
     modelLabel: modelLabels[input.model],
     kind: "image",
@@ -392,6 +417,7 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
     text,
     warnings,
     persistence,
+    ...(saveRecovery ? { saveRecovery } : {}),
     settings: {
       count: runCount,
       thinking: input.thinking,
@@ -420,7 +446,7 @@ async function handleGatewayGeneration({
   const parsed = await parseGenerateInput(request);
   if ("response" in parsed) return parsed.response;
 
-  const { input, inputReferenceImages } = parsed;
+  const { input, inputReferenceImages, execution } = parsed;
   const requestCapability = getImageModelCapabilitiesByLegacyModel(input.model);
   const selectedCapability = getImageModelCapabilities(selection.modelAlias);
   if (input.modelAlias !== selection.modelAlias) return staleModelSelectionResponse(selection);
@@ -439,12 +465,16 @@ async function handleGatewayGeneration({
     return createSafeRuntimeCredentialFailureResponse("Image generation", prepared);
   }
   const { transformRequestBody, credentialSource } = prepared;
+  const registration = await beginGenerationSubmission(userId, input, { ...selection, transport: "gateway" });
+  if ("response" in registration) return registration.response;
+  const submission = registration.operation;
 
   const warnings: string[] = [];
   let persistence: { generationId: string; generatedImageIds: string[] } | null = null;
+  let saveRecovery: GenerationSaveRecovery | undefined;
   const runCount = input.count;
 
-  async function generateOne(variant: number) {
+  async function generateOne(variant: number, signal: AbortSignal) {
     const startedAt = Date.now();
     try {
       const intent: ImageGenerationIntent = {
@@ -480,6 +510,7 @@ async function handleGatewayGeneration({
           name: image.name,
         })),
         transformRequestBody,
+        signal,
       });
 
       logStandaloneGenerateGatewayEvent({
@@ -520,9 +551,9 @@ async function handleGatewayGeneration({
     }
   }
 
-  const settled = await Promise.allSettled(
-    Array.from({ length: runCount }, (_, index) => generateOne(index)),
-  );
+  const settled = await settleGenerationBatch(runCount, request.signal, execution,
+    (index, signal) => submission.runVariant(index, signal, () => generateOne(index, signal)));
+  await submission.cancelQueued();
 
   const failures = settled
     .filter((result): result is PromiseRejectedResult => result.status === "rejected")
@@ -545,7 +576,7 @@ async function handleGatewayGeneration({
     .join("\n\n");
 
   if (failures.length > 0) {
-    warnings.push("One or more generations failed. Please try again.");
+    warnings.push("Some outputs did not complete. Review the received images before starting another generation; active provider work may still be billable.");
   }
 
   if (images.length === 0) {
@@ -557,6 +588,7 @@ async function handleGatewayGeneration({
   try {
     const persistResult = await persistGeneratedImages({
       userId,
+      saveIdentity: submission.saveIdentity(images),
       prompt: input.prompt,
       model: selection.modelAlias,
       modelLabel: selection.modelLabel,
@@ -578,6 +610,8 @@ async function handleGatewayGeneration({
       },
     });
 
+    await submission.confirmSaveHandoff();
+    saveRecovery = persistResult.recovery;
     if (persistResult.generationId && persistResult.generatedImageIds.length > 0) {
       persistence = {
         generationId: persistResult.generationId,
@@ -594,10 +628,12 @@ async function handleGatewayGeneration({
     }
   } catch (persistError) {
     console.error("Unable to persist generated images", persistError);
-    warnings.push("Generated images are ready, but Kavero could not save them to Google Drive.");
+    warnings.push("Generated images are ready, but Kavero could not save them to storage.");
   }
 
+  if (submission.warning) warnings.push(submission.warning);
   return Response.json({
+    submissionId: submission.id,
     model: selection.modelAlias,
     modelLabel: selection.modelLabel,
     kind: "image",
@@ -605,6 +641,7 @@ async function handleGatewayGeneration({
     text,
     warnings,
     persistence,
+    ...(saveRecovery ? { saveRecovery } : {}),
     settings: {
       count: runCount,
       thinking: input.thinking,
@@ -632,6 +669,8 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError("Sign in to generate images.", 401);
   }
 
+  const expectedOwner = request.headers.get("x-kavero-generation-owner");
+  if (expectedOwner && expectedOwner !== user.id) return jsonError("Generation account changed. No new work was started.", 409);
   const selection = await loadImageModelSelection({ supabase, userId: user.id });
   if (!selection) return jsonError("Unable to load image generation model settings.", 500);
   const gatewayConfig = getModelGatewayConfig();

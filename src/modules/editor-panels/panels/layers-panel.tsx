@@ -1,4 +1,5 @@
 import { Image as ImageIcon, GripVertical, Layers, Square, Type } from "lucide-react";
+import { useEffect, useId, useRef } from "react";
 
 type LayerPanelItem = {
   id: string;
@@ -29,6 +30,14 @@ export function LayersPanel({
   selectLayer: (id: string) => void;
   moveLayerToLevel: (id: string, level: number) => void;
 }) {
+  const rows = useRef(new Map<string, HTMLDivElement>());
+  const helpId = useId();
+  useEffect(() => {
+    if (selectedLayerId && !draggingLayerId) {
+      rows.current.get(selectedLayerId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  }, [selectedLayerId, layers, draggingLayerId]);
+  const tabStop = layers.some(layer => layer.id === selectedLayerId) ? selectedLayerId : layers[0]?.id;
   return (
     <div className="grid gap-3">
       <div className="flex items-center justify-between">
@@ -47,7 +56,9 @@ export function LayersPanel({
           </span>
         </div>
       ) : (
-        <div className="grid gap-2">
+        <div>
+        <p id={helpId} className="mb-2 text-[10px] leading-4 text-white/45">Arrow keys select. Alt + arrows move a layer.</p>
+        <div className="grid gap-2" role="listbox" aria-label="Layers" aria-describedby={helpId}>
           {layers.map((layer) => {
             const Icon = layer.kind === "text" ? Type : layer.kind === "image" ? ImageIcon : Square;
             const selected = selectedLayerId === layer.id;
@@ -55,7 +66,12 @@ export function LayersPanel({
             return (
               <div
                 key={layer.id}
-                className={`group grid grid-cols-[18px_36px_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border p-2 text-left transition ${
+                ref={node => { if (node) rows.current.set(layer.id, node); else rows.current.delete(layer.id); }}
+                role="option"
+                aria-label={`${layer.label}, layer ${layer.level + 1}`}
+                aria-selected={selected}
+                tabIndex={tabStop === layer.id ? 0 : -1}
+                className={`group grid grid-cols-[18px_36px_minmax(0,1fr)_auto] items-center gap-2 rounded-xl border p-2 text-left transition outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   selected
                     ? "border-accent/70 bg-accent/16 shadow-[0_12px_28px_rgb(59_130_246_/_0.18)]"
                     : dropping
@@ -64,6 +80,23 @@ export function LayersPanel({
                 }`}
                 draggable
                 onClick={() => selectLayer(layer.id)}
+                onKeyDown={event => {
+                  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+                  if (!["ArrowUp", "ArrowDown", "Home", "End", "Enter", " "].includes(event.key)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (event.altKey) {
+                    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                      const level = layer.level + (event.key === "ArrowUp" ? 1 : -1);
+                      if (layers.some(item => item.level === level)) moveLayerToLevel(layer.id, level);
+                    }
+                    return;
+                  }
+                  const index = layers.findIndex(item => item.id === layer.id);
+                  const next = event.key === "Home" ? layers[0] : event.key === "End" ? layers.at(-1)
+                    : layers[Math.max(0, Math.min(layers.length - 1, index + (event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0)))];
+                  if (next) { selectLayer(next.id); rows.current.get(next.id)?.focus({ preventScroll: true }); }
+                }}
                 onDragStart={(event) => {
                   setDraggingLayerId(layer.id);
                   event.dataTransfer.effectAllowed = "move";
@@ -116,6 +149,7 @@ export function LayersPanel({
               </div>
             );
           })}
+        </div>
         </div>
       )}
     </div>

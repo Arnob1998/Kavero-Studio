@@ -154,6 +154,7 @@ export type LiteLlmFetch = (
 ) => Promise<Response>;
 
 export type LiteLlmClientOptions = {
+  signal?: AbortSignal;
   config: Extract<ModelGatewayConfig, { status: "configured" }>;
   fetchImpl?: LiteLlmFetch;
   now?: () => number;

@@ -188,6 +188,8 @@ export async function PUT(request: Request) {
   if (input.action === "start") {
     next = beginSequenceExecution(current, now);
   } else if (input.action === "attempt-start") {
+    const prior = [...current.attempts].reverse().find(attempt => attempt.frameId === input.frameId);
+    if (prior?.status === "failed") return jsonError("The previous frame outcome is unresolved. Recover its saved result instead of starting another paid attempt.", 409, { code: "provider-outcome-unknown" });
     const result = beginSequenceAttempt({
       record: current,
       frameId: input.frameId,
@@ -270,18 +272,21 @@ export async function PUT(request: Request) {
       attemptId: input.attemptId,
       finishedAt: now,
       errorCode: input.errorCode,
-      retryable: input.retryable,
+      retryable: false, // A client failure report cannot prove no paid dispatch occurred.
     });
   } else if (input.action === "cancel") {
     next = requestSequenceCancellation(current, now);
   } else if (input.action === "resume") {
+    const prior = [...current.attempts].reverse().find(attempt => attempt.frameId === current.execution.nextFrameId);
+    if (prior?.status === "failed") return jsonError("The previous frame outcome is unresolved. Recover saved history before continuing.", 409, { code: "provider-outcome-unknown" });
     next = resumeSequenceExecution(current, now);
   } else if (input.action === "keep-previous") {
     next = keepPreviousSequenceOutputs(current, now);
   } else if (input.action === "recover") {
-    const attempt = current.attempts.find((candidate) => candidate.status === "running");
-    if (current.execution.status !== "running" || !attempt?.startedAt) return jsonError("No interrupted attempt needs recovery.", 409);
-    if (Date.now() - new Date(attempt.startedAt).getTime() < 180_000) {
+    const attempt = current.attempts.find((candidate) => candidate.status === "running")
+      ?? [...current.attempts].reverse().find(candidate => candidate.status === "failed" && !candidate.retryable && candidate.frameId === current.execution.nextFrameId);
+    if (!["running", "failed", "partially-complete"].includes(current.execution.status) || !attempt?.startedAt) return jsonError("No interrupted attempt needs recovery.", 409);
+    if (attempt.status === "running" && Date.now() - new Date(attempt.startedAt).getTime() < 180_000) {
       return jsonError("The frame may still be generating. Try recovery after three minutes.", 409, { code: "attempt-still-active" });
     }
     const plan = current.planRevisions.find((revision) => revision.id === attempt.planRevisionId);
@@ -319,8 +324,12 @@ export async function PUT(request: Request) {
         .maybeSingle<{ id: string }>();
       if (imageError) return jsonError("Unable to check saved frame image.", 500);
       if (savedImage) {
+        const recoveryBase: SequencePersistenceRecord = attempt.status === "failed" ? {
+          ...current, attempts: current.attempts.map(candidate => candidate.id === attempt.id ? { ...candidate, status: "running" as const, errorCode: null, finishedAt: null } : candidate),
+          execution: { ...current.execution, status: "running" },
+        } : current;
         next = succeedSequenceAttempt({
-          record: current, attemptId: attempt.id, finishedAt: now,
+          record: recoveryBase, attemptId: attempt.id, finishedAt: now,
           output: {
             id: crypto.randomUUID(), sequenceId: current.id, frameId: frame.id, planRevisionId: plan.id,
             attemptId: attempt.id, generatedImageId: savedImage.id, modelAlias: plan.imageModelAlias,
@@ -331,7 +340,8 @@ export async function PUT(request: Request) {
       }
     }
     if (next === current) {
-      next = failSequenceAttempt({ record: current, attemptId: attempt.id, finishedAt: now, errorCode: "interrupted_attempt", retryable: true });
+      if (attempt.status === "failed") return jsonError("No saved frame is confirmed yet. The original outcome remains unknown; no new generation was started.", 409);
+      next = failSequenceAttempt({ record: current, attemptId: attempt.id, finishedAt: now, errorCode: "provider_outcome_unknown", retryable: false });
     }
   } else if (input.action === "regenerate") {
     next = scheduleSequenceRegeneration({ record: current, mode: input.mode, frameId: input.frameId, referenceId: input.referenceId, scheduledAt: now });
