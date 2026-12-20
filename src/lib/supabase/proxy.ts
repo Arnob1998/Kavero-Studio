@@ -7,6 +7,7 @@ const PUBLIC_PATHS = new Set([
   "/auth/login",
   "/auth/callback",
   "/auth/auth-code-error",
+  "/auth/reset-password",
   "/auth/sign-out",
   "/generate",
   "/api/workspace/status",

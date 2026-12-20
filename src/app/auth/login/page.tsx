@@ -27,14 +27,8 @@ export default async function LoginPage({
     redirect(safeNext);
   }
 
-  const subtitle = authConfig.passwordEnabled
-    ? authConfig.googleEnabled
-      ? "Use email/password or continue with Google."
-      : "Use email and password to sign in or create an account."
-    : "Continue with Google to access your workspace.";
-
   return (
-    <AuthShell title={`Welcome to ${brand.name}`} subtitle={subtitle}>
+    <AuthShell>
       <LoginForm next={safeNext} authConfig={authConfig} />
     </AuthShell>
   );

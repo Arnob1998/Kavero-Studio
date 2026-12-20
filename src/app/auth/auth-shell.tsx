@@ -1,79 +1,60 @@
-import Link from "next/link";
+"use client";
+
 import type { ReactNode } from "react";
+import { ButtonLink } from "@/components/base/buttons/button";
+import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/scroll-fade";
+import { DirectionProvider } from "@/components/foundations/direction/direction";
 import { BrandMark } from "@/components/brand";
 import { brand } from "@/lib/brand";
 
-const authImage =
-  "/bg-image-assets/bg-in.jpg";
-
-export function AuthShell({
-  title,
-  subtitle,
-  children,
-  footer,
-}: {
-  title: string;
-  subtitle: string;
-  children: ReactNode;
-  footer?: ReactNode;
+export function AuthShell({ children, title, subtitle, footer, illustrationSrc = "/bg-image-assets/bg-in.jpg" }: {
+  children: ReactNode; title?: string; subtitle?: string; footer?: ReactNode; illustrationSrc?: string;
 }) {
+  const fade = useScrollFade();
   return (
-    <main className="grid min-h-svh bg-[#0d0d0e] text-white lg:grid-cols-[minmax(460px,52vw)_minmax(460px,48vw)]">
-      <section className="flex min-h-svh flex-col px-6 py-8 sm:px-10 lg:px-12">
-        <Link
-          className="grid h-11 w-11 place-items-center rounded-[13px] bg-white/[0.13] shadow-[inset_0_1px_0_rgb(255_255_255_/_0.08)] transition hover:bg-white/[0.17]"
-          href="/"
-          aria-label={`${brand.name} home`}
-        >
-          <BrandMark className="h-[26px] w-[26px] gap-[4px]" tileClassName="bg-white" />
-        </Link>
-
-        <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center py-12">
-          <div className="text-center">
-            <h1 className="text-[clamp(36px,4vw,44px)] font-bold leading-none tracking-normal text-white">
-              {title}
-            </h1>
-            <p className="mt-4 text-[16px] font-medium text-white/62">{subtitle}</p>
+    <DirectionProvider locale="en-US">
+      <main className="auth-ui grid h-svh bg-background-full text-text-primary lg:grid-cols-2">
+        <section className="flex min-h-0 flex-col">
+          <header className="flex shrink-0 items-center px-6 py-5 sm:px-8 lg:px-10">
+            <ButtonLink href="/" variant="ghost" className="h-auto rounded-xl bg-background-full px-0 py-1 text-text-primary hover:bg-background-secondary-hover active:bg-background-secondary-hover" aria-label="Kavero home">
+              <span className="inline-flex items-center gap-3">
+                <BrandMark className="size-7 gap-1" tileClassName="bg-foreground-icon-primary" />
+                <span className="text-headline-semibold">Kavero</span>
+              </span>
+            </ButtonLink>
+          </header>
+          <div className="relative min-h-0 flex-1">
+            <div onScroll={fade.onScroll} onFocusCapture={event => {
+              if ((event.target as HTMLElement).tagName === "H1") {
+                event.currentTarget.scrollTop = 0;
+                fade.reset();
+              }
+            }} className="h-full overflow-y-auto overscroll-contain" tabIndex={0} aria-label="Account access">
+              <div className="flex min-h-full flex-col gap-8 px-6 pb-6 sm:px-8">
+                <div className="mx-auto my-auto w-full max-w-md py-6">
+                  {title ? <div className="mb-6 flex flex-col gap-2"><h1 className="text-title-1-semibold">{title}</h1>{subtitle ? <p className="text-body-regular text-text-secondary">{subtitle}</p> : null}</div> : null}
+                  {children}
+                </div>
+                <footer className="mx-auto w-full max-w-md text-center text-caption-1-regular text-text-secondary">
+                  {footer ?? "Generate images. Design on canvas."}
+                </footer>
+              </div>
+            </div>
+            <ScrollFade progress={fade.progress} surfaceClassName="from-background-full" />
           </div>
-
-          <div className="mt-14">{children}</div>
-        </div>
-
-        <div className="mx-auto w-full max-w-[440px] pb-4 text-center text-[12px] leading-5 text-white/50">
-          {footer ?? (
-            <>
-              <span>By signing up, you agree to our</span>
-              <br />
-              <Link className="font-semibold text-white hover:text-white/80" href="/">
-                Terms of Service
-              </Link>
-              <span> & </span>
-              <Link className="font-semibold text-white hover:text-white/80" href="/">
-                Privacy Policy
-              </Link>
-            </>
-          )}
-        </div>
-      </section>
-
-      <section className="hidden min-h-svh p-2.5 lg:block">
-        <div className="relative h-full overflow-hidden rounded-[10px] bg-[#17221d]">
-          <img
-            className="h-full w-full object-cover object-center"
-            src={authImage}
-            alt=""
-            aria-hidden="true"
-          />
-          <div
-            className="absolute inset-0 bg-[linear-gradient(90deg,rgb(0_0_0_/_0.58),transparent_32%,rgb(0_0_0_/_0.28)),linear-gradient(180deg,rgb(0_0_0_/_0.28),transparent_48%,rgb(0_0_0_/_0.5))]"
-            aria-hidden="true"
-          />
-          <div className="absolute bottom-8 right-8 text-right text-[16px] font-bold leading-5 text-white drop-shadow-[0_2px_18px_rgb(0_0_0_/_0.8)]">
-            <div>Created with</div>
-            <div>{brand.imageLabel}</div>
+        </section>
+        <aside className="hidden min-h-0 p-4 lg:block" aria-label="Created with Kavero">
+          <div className="relative h-full overflow-hidden rounded-3xl border border-border-button-default bg-background-secondary-default">
+            <img src={illustrationSrc} alt="" className="size-full object-cover" aria-hidden="true" />
+            <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-background-full/95 via-background-full/10 to-transparent" aria-hidden="true" />
+            <div className="absolute inset-x-0 bottom-0 flex flex-col gap-4 p-8 lg:p-10">
+              <p className="text-caption-1-semibold text-text-secondary">YOUR CREATIVE WORKSPACE</p>
+              <h2 className="max-w-sm text-title-1-semibold text-text-primary">Generate images.<br />Design on canvas.</h2>
+              <p className="text-body-regular text-text-secondary">Created with {brand.imageLabel}</p>
+            </div>
           </div>
-        </div>
-      </section>
-    </main>
+        </aside>
+      </main>
+    </DirectionProvider>
   );
 }

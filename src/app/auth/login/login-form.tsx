@@ -1,238 +1,143 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { useEffect, useRef, useState } from "react";
 import type { AuthModeConfig } from "@/lib/auth/config";
 import { getClientSiteOrigin } from "@/lib/auth/origin";
 import { getSafeAuthRedirectPath } from "@/lib/auth/redirect";
+import { authFeedback, type AuthFailure, type AuthFlow } from "@/lib/auth/feedback";
 import { createClient } from "@/lib/supabase/client";
+import { AuthView, type AuthNotice, type AuthScreen } from "../auth-view";
 
-type PendingAction = "google" | "sign-in" | "sign-up" | null;
-
-export function LoginForm({
-  next,
-  authConfig,
-}: {
-  next: string;
-  authConfig: AuthModeConfig;
+export function LoginForm({ next, authConfig, initialScreen = "sign-in", flow = "signup", failure = "failed" }: {
+  next: string; authConfig: AuthModeConfig; initialScreen?: AuthScreen; flow?: AuthFlow; failure?: AuthFailure;
 }) {
+  const safeNext = getSafeAuthRedirectPath(next);
+  const [screen, setScreen] = useState<AuthScreen>(initialScreen);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [infoMessage, setInfoMessage] = useState<string | null>(null);
-  const safeNext = useMemo(() => getSafeAuthRedirectPath(next), [next]);
-  const isLoading = pendingAction !== null;
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const [notice, setNotice] = useState<AuthNotice>(null);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [clock, setClock] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const mounted = useRef(true);
+  const cooldown = Math.max(0, Math.ceil((cooldownUntil - clock) / 1000));
 
-  function clearMessages() {
-    setErrorMessage(null);
-    setInfoMessage(null);
-  }
-
-  function redirectToNext() {
-    window.location.assign(safeNext);
-  }
-
-  async function signInWithGoogle() {
-    setPendingAction("google");
-    clearMessages();
-
-    const supabase = createClient();
-    const redirectTo = `${getClientSiteOrigin()}/auth/callback?next=${encodeURIComponent(safeNext)}`;
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo,
-      },
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [screen]);
+  useEffect(() => {
+    if (!cooldownUntil) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownUntil]);
+  useEffect(() => {
+    const restore = () => setPending(null);
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
+  useEffect(() => {
+    if (screen !== "check-email" && screen !== "reset-email") return;
+    const client = createClient();
+    let active = true;
+    const resumeSession = async () => {
+      try {
+        const { data } = await client.auth.getSession();
+        if (active && data.session) window.location.assign(safeNext);
+      } catch { /* The user can retry signing in if session refresh is unavailable. */ }
+    };
+    const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
+      if (active && session) window.location.assign(safeNext);
     });
+    window.addEventListener("focus", resumeSession);
+    return () => { active = false; subscription.unsubscribe(); window.removeEventListener("focus", resumeSession); };
+  }, [screen, safeNext]);
 
-    if (error) {
-      setErrorMessage(
-        error.message.includes("Unsupported provider")
-          ? "Google sign-in is unavailable right now. Please try again later."
-          : "Unable to start Google sign-in. Please try again.",
-      );
-      setPendingAction(null);
-    }
+  function changeScreen(value: AuthScreen) {
+    setNotice(null); setScreen(value); setPassword(""); setConfirmPassword(""); setShowPassword(false);
   }
-
-  async function signInWithPassword() {
-    setPendingAction("sign-in");
-    clearMessages();
-
-    if (!email.trim() || !password) {
-      setErrorMessage("Enter both an email address and password.");
-      setPendingAction(null);
-      return;
-    }
-
-    const supabase = createClient();
-    const { error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-
-    if (error) {
-      setErrorMessage(getPasswordErrorMessage(error.message, "sign-in"));
-      setPendingAction(null);
-      return;
-    }
-
-    redirectToNext();
+  function startCooldown() {
+    const now = Date.now(); setClock(now); setCooldownUntil(now + 60_000);
   }
-
-  async function signUpWithPassword() {
-    setPendingAction("sign-up");
-    clearMessages();
-
-    if (!email.trim() || !password) {
-      setErrorMessage("Enter both an email address and password.");
-      setPendingAction(null);
-      return;
-    }
-
-    const supabase = createClient();
-    const { data, error } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
-    });
-
-    if (error) {
-      setErrorMessage(getPasswordErrorMessage(error.message, "sign-up"));
-      setPendingAction(null);
-      return;
-    }
-
-    if (data.session) {
-      redirectToNext();
-      return;
-    }
-
-    setInfoMessage("Account created. Check your email for next steps before signing in.");
-    setPendingAction(null);
+  function fail(error: { code?: string; message?: string; status?: number }, action: string) {
+    setNotice({ kind: "error", title: action === "sign-in" ? "Check your sign-in details" : action === "google" ? "Google sign-in couldn’t start" : "Please try again", text: authFeedback(error, action) });
   }
+  const callback = (value: AuthFlow) => `${getClientSiteOrigin()}/auth/callback?${new URLSearchParams({ next: safeNext, flow: value })}`;
 
-  return (
-    <form
-      className="space-y-5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (authConfig.passwordEnabled) {
-          void signInWithPassword();
-        }
-      }}
-    >
-      {authConfig.passwordEnabled ? (
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <label className="block text-left text-[13px] font-semibold text-white/72" htmlFor="email">
-              Email
-            </label>
-            <input
-              id="email"
-              className="h-14 w-full rounded-[16px] border border-white/[0.12] bg-white/[0.04] px-4 text-[15px] font-medium text-white outline-none transition focus:border-white/25 focus:bg-white/[0.06]"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              disabled={isLoading}
-            />
-          </div>
-          <div className="space-y-2">
-            <label className="block text-left text-[13px] font-semibold text-white/72" htmlFor="password">
-              Password
-            </label>
-            <input
-              id="password"
-              className="h-14 w-full rounded-[16px] border border-white/[0.12] bg-white/[0.04] px-4 text-[15px] font-medium text-white outline-none transition focus:border-white/25 focus:bg-white/[0.06]"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              disabled={isLoading}
-            />
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Button
-              className="h-14 rounded-[16px] text-[16px] font-bold"
-              type="submit"
-              disabled={isLoading}
-            >
-              {pendingAction === "sign-in" ? <Loader2 size={17} className="animate-spin" /> : null}
-              Sign in
-            </Button>
-            <Button
-              className="h-14 rounded-[16px] text-[16px] font-bold"
-              variant="secondary"
-              type="button"
-              onClick={() => void signUpWithPassword()}
-              disabled={isLoading}
-            >
-              {pendingAction === "sign-up" ? <Loader2 size={17} className="animate-spin" /> : null}
-              Create account
-            </Button>
-          </div>
-        </div>
-      ) : null}
-
-      {authConfig.passwordEnabled && authConfig.googleEnabled ? (
-        <div className="relative text-center text-[12px] font-semibold uppercase tracking-[0.12em] text-white/32">
-          <span className="absolute inset-x-0 top-1/2 -z-10 h-px -translate-y-1/2 bg-white/[0.08]" aria-hidden="true" />
-          <span className="bg-[#0d0d0e] px-3">Or continue with</span>
-        </div>
-      ) : null}
-
-      {authConfig.googleEnabled ? (
-        <Button
-          className="h-14 w-full rounded-[16px] text-[16px] font-bold"
-          type="button"
-          onClick={() => void signInWithGoogle()}
-          disabled={isLoading}
-        >
-          {pendingAction === "google" ? <Loader2 size={17} className="animate-spin" /> : <GoogleMark />}
-          Continue with Google
-        </Button>
-      ) : null}
-
-      {errorMessage ? (
-        <Alert className="mt-5" variant="destructive">
-          <AlertDescription>{errorMessage}</AlertDescription>
-        </Alert>
-      ) : null}
-      {infoMessage ? (
-        <Alert>
-          <AlertDescription>{infoMessage}</AlertDescription>
-        </Alert>
-      ) : null}
-    </form>
-  );
-}
-
-function getPasswordErrorMessage(message: string, action: "sign-in" | "sign-up") {
-  if (message.includes("Email logins are disabled") || message.includes("Unsupported")) {
-    return action === "sign-in"
-      ? "Email/password sign-in is unavailable right now. Please try again later."
-      : "Email/password account creation is unavailable right now. Please try again later.";
+  async function google() {
+    if (pending) return;
+    setPending("google"); setNotice(null);
+    try {
+      const { error } = await createClient().auth.signInWithOAuth({ provider: "google", options: { redirectTo: callback("oauth") } });
+      if (error) { fail(error, "google"); setPending(null); }
+    } catch { fail({}, "google"); setPending(null); }
   }
-
-  if (action === "sign-up" && message.includes("Signups not allowed")) {
-    return "Email/password account creation is unavailable right now. Please try again later.";
+  async function sendEmail(resend: boolean) {
+    if (!email.trim()) { fail({ code: "email_address_invalid" }, "email"); return; }
+    if ((resend || screen === "expired-link") && cooldown > 0 || pending) return;
+    setPending(resend ? "resend" : "email"); setNotice(null);
+    const recovery = screen === "forgot-password" || screen === "reset-email" || screen === "expired-link" && flow === "recovery";
+    try {
+      const client = createClient();
+      const result = recovery
+        ? await client.auth.resetPasswordForEmail(email.trim(), { redirectTo: callback("recovery") })
+        : await client.auth.resend({ type: "signup", email: email.trim(), options: { emailRedirectTo: callback("signup") } });
+      if (!mounted.current) return;
+      if (result.error) {
+        fail(result.error, "email");
+        if (result.error.status === 429 || result.error.code === "over_email_send_rate_limit") startCooldown();
+        return;
+      }
+      setScreen(recovery ? "reset-email" : "check-email"); startCooldown();
+      if (resend) setNotice({ kind: "information", title: "Check your inbox", text: "Use the most recent email to continue." });
+    } catch { fail({}, "email"); }
+    finally { if (mounted.current) setPending(null); }
   }
-
-  return action === "sign-in"
-    ? "Unable to sign in with email and password. Please try again."
-    : "Unable to create an account with email and password. Please try again.";
-}
-
-function GoogleMark() {
-  return (
-    <svg aria-hidden="true" className="h-[17px] w-[17px]" viewBox="0 0 48 48">
-      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5Z" />
-      <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 16.3 4 9.6 8.3 6.3 14.7Z" />
-      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.3 0-9.7-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44Z" />
-      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.3-2.3 4.2-4.1 5.6l6.2 5.2C37 39.1 44 34 44 24c0-1.3-.1-2.4-.4-3.5Z" />
-    </svg>
-  );
+  async function submit() {
+    if (pending) return;
+    if (screen === "forgot-password" || screen === "expired-link") { await sendEmail(false); return; }
+    if (!password || screen !== "reset-password" && !email.trim()) {
+      setNotice({ kind: "error", title: "Complete the form", text: screen === "reset-password" ? "Enter your new password." : "Enter your email and password." }); return;
+    }
+    if (screen === "reset-password" && password !== confirmPassword) {
+      setNotice({ kind: "error", title: "Passwords don’t match", text: "Enter the same new password in both fields." }); return;
+    }
+    const action = screen === "sign-up" ? "sign-up" : screen === "reset-password" ? "update" : "sign-in";
+    setPending(action); setNotice(null);
+    try {
+      const client = createClient();
+      if (action === "update") {
+        const { error } = await client.auth.updateUser({ password });
+        if (!mounted.current) return;
+        if (error) { fail(error, action); return; }
+        changeScreen("password-updated"); return;
+      }
+      if (action === "sign-up") {
+        const { data, error } = await client.auth.signUp({ email: email.trim(), password, options: { emailRedirectTo: callback("signup") } });
+        if (!mounted.current) return;
+        if (error) { fail(error, action); return; }
+        if (data.session) { window.location.assign(safeNext); return; }
+        changeScreen("check-email"); startCooldown(); return;
+      }
+      const { error } = await client.auth.signInWithPassword({ email: email.trim(), password });
+      if (!mounted.current) return;
+      if (error) {
+        if (error.code === "email_not_confirmed") {
+          changeScreen("check-email"); setNotice({ kind: "information", title: "Confirm your email", text: "Open your confirmation email before signing in. You can request another email below." });
+        } else fail(error, action);
+        return;
+      }
+      window.location.assign(safeNext);
+    } catch { fail({}, action); }
+    finally { if (mounted.current) setPending(null); }
+  }
+  return <AuthView screen={screen} authConfig={authConfig} email={email} password={password} confirmPassword={confirmPassword}
+    showPassword={showPassword} pending={pending} cooldown={cooldown} notice={notice} flow={flow} failure={failure} headingRef={heading}
+    onEmail={value => { setEmail(value); setNotice(null); }} onPassword={value => { setPassword(value); setNotice(null); }}
+    onConfirmPassword={value => { setConfirmPassword(value); setNotice(null); }} onTogglePassword={() => setShowPassword(value => !value)}
+    onSubmit={() => void submit()} onGoogle={() => void google()} onSwitch={() => changeScreen(screen === "sign-up" ? "sign-in" : "sign-up")}
+    onForgot={() => changeScreen("forgot-password")} onResend={() => void sendEmail(true)} onBack={() => changeScreen("sign-in")}
+    onChangeEmail={() => changeScreen(screen === "reset-email" ? "forgot-password" : "sign-up")}
+    onContinue={() => window.location.assign(safeNext)} />;
 }

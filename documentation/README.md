@@ -16,6 +16,7 @@ Start with the guide for what you want to do. Commands assume you are in the rep
 | Guide | Use it to |
 |---|---|
 | [Self-hosting](self-hosting.md) | Configure hosted services, authentication and storage. |
+| [Authentication](authentication.md) | Configure login methods, email confirmation, recovery and SMTP delivery. |
 | [Configuration](configuration.md) | Look up environment files, provider settings and resource controls. |
 | [Upgrading](upgrading.md) | Plan backups, apply migrations and verify an existing installation. |
 | [Security and operations](security.md) | Understand deployment boundaries, multi-user safeguards and backups. |

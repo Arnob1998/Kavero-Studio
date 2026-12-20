@@ -68,6 +68,8 @@ OpenAI orchestration offers stable Kavero aliases for `gpt-5.6`, `gpt-5.6-sol`, 
 
 For Google login, enable the provider in Supabase, configure the login OAuth client with the callback Supabase supplies, and allow your app's `/auth/callback` URL in Supabase redirect settings. Set the Supabase Site URL to your public app origin.
 
+For email registration and password recovery, enable the email provider and configure production SMTP delivery. See [Authentication and email recovery](authentication.md) for login modes, templates, redirects and acceptance checks.
+
 Drive is a separate connection: enable Drive API and register `https://YOUR_DOMAIN/api/google-drive/callback` on its OAuth client. Users connect through **Settings > Storage > Connect Drive**. Check Google's current consent/publishing requirements before public use.
 
 Use private buckets for managed Supabase storage. Verify the bucket names used by your selected features and provision them through your database/storage deployment; do not assume every bucket exists after applying the base schema. Local filesystem storage requires a persistent writable absolute directory and is intended for a single node.
