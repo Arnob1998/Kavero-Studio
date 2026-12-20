@@ -27,7 +27,7 @@ export async function GET(
     .maybeSingle();
 
   if (recordError) {
-    console.error("Unable to verify Drive file ownership", recordError);
+    console.error("Unable to verify Drive file ownership");
     return NextResponse.json({ error: "Unable to load image." }, { status: 500 });
   }
 

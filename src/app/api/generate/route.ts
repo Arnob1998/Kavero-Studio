@@ -1,3 +1,4 @@
+import { checkGenerationRate } from "@/lib/generation-rate";
 import { beginGenerationSubmission } from "@/modules/generation/services/submission-service";
 import { GenerationAdmissionError, generationExecutionSettings, readGenerationBody, settleGenerationBatch, validateGenerationReferenceBytes, type GenerationExecutionSettings } from "@/modules/generation/services/execution-bounds";
 import type { GenerationSaveRecovery } from "@/modules/generation/persistence/save-contract";
@@ -671,6 +672,9 @@ export async function POST(request: Request): Promise<Response> {
 
   const expectedOwner = request.headers.get("x-kavero-generation-owner");
   if (expectedOwner && expectedOwner !== user.id) return jsonError("Generation account changed. No new work was started.", 409);
+  const limited = checkGenerationRate(user.id, process.env.KAVERO_GENERATE_REQUESTS_PER_MINUTE);
+  if (limited) return limited;
+
   const selection = await loadImageModelSelection({ supabase, userId: user.id });
   if (!selection) return jsonError("Unable to load image generation model settings.", 500);
   const gatewayConfig = getModelGatewayConfig();

@@ -16,13 +16,13 @@ export async function POST() {
 
   const admin = createAdminClient();
   const refreshToken = await getGoogleDriveRefreshToken(user.id).catch((tokenError) => {
-    console.error("Unable to load Google Drive token before disconnect", tokenError);
+    console.error("Unable to load Google Drive token before disconnect");
     return null;
   });
 
   if (refreshToken) {
     await revokeGoogleOAuthToken(refreshToken).catch((revokeError) => {
-      console.error("Unable to revoke Google OAuth token", revokeError);
+      console.error("Unable to revoke Google OAuth token");
     });
   }
 
@@ -31,7 +31,7 @@ export async function POST() {
   });
 
   if (disconnectError) {
-    console.error("Unable to disconnect Google Drive", disconnectError);
+    console.error("Unable to disconnect Google Drive");
     return NextResponse.json({ error: "Unable to disconnect Google Drive." }, { status: 500 });
   }
 

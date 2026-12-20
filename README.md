@@ -478,3 +478,34 @@ pnpm supabase:local:smoke
 ## License
 
 Kavero is released under the Apache License 2.0.
+
+## Multi-user self-hosting
+
+Before upgrading, back up the database and managed objects together. Managed reads and
+deletions require both the object key and any stored path to start with
+`users/<owner-id>/` or the legacy `<owner-id>/`. If older objects lack an owner
+prefix, verify ownership and migrate the object and its stored references together
+before rollout. The app leaves unrecognized files in place. Google Drive continues
+to use the connected account's permissions.
+
+For a single server, set these optional values in the deployment environment and
+restart the app. Blank values leave the extra limits off.
+
+- `KAVERO_GENERATE_REQUESTS_PER_MINUTE` counts authenticated requests to
+  `POST /api/generate` per account, including failed attempts. The window starts
+  with the first request. Saving and recovery remain available. Counters reset on
+  restart and are independent in each process. Use shared gateway limits for
+  multiple replicas and other endpoints.
+- `KAVERO_MANAGED_READ_MAX_BYTES` caps each managed object read through storage
+  dispatch. A smaller feature-specific limit takes precedence. Check existing file
+  sizes before setting this value. Prompt references have a 7 MiB cap on both
+  managed storage and Drive.
+- For storage capacity, configure volume or storage-provider quotas and alerts.
+  A read limit does not cap disk usage. Reserve capacity for pending saves.
+- Set `KAVERO_MODEL_GATEWAY_CREDENTIAL_MODE=user-required` for a BYOK gateway
+  and review direct provider configuration separately. Use the existing
+  `KAVERO_GENERATION_CONCURRENCY` setting to limit parallel work within a batch.
+
+Use HTTPS, private storage, restricted registration, and private API caching rules.
+Test sign-in, Drive reconnection, saving, interrupted generation recovery and
+restoring a backup with separate test accounts before opening registration.

@@ -1,3 +1,4 @@
+import { StorageReadLimitError } from "@/modules/storage/bounded-read";
 import { constants as fsConstants } from "node:fs";
 import {
   access,
@@ -9,6 +10,7 @@ import {
   unlink,
   writeFile,
   readFile,
+  open,
 } from "node:fs/promises";
 import path from "node:path";
 import type { ManagedStorageBackend } from "@/modules/storage/managed/kavero-managed-storage";
@@ -268,7 +270,7 @@ export function createLocalFilesystemStorageBackend({
       };
     },
 
-    async readObject({ ref }) {
+    async readObject({ ref, maxBytes, signal }) {
       const rootInfo = await requireRoot();
       const { objectKey } = validateRef(ref);
       const targetPath = resolveObjectPath(rootInfo, objectKey);
@@ -282,13 +284,32 @@ export function createLocalFilesystemStorageBackend({
       assertPathInsideRoot(rootInfo, realTargetPath);
 
       try {
-        const data = await readFile(/* turbopackIgnore: true */ realTargetPath);
+        let data: Buffer;
+        if (maxBytes !== undefined) {
+          if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new StorageReadLimitError(503);
+          const file = await open(/* turbopackIgnore: true */ realTargetPath, "r");
+          try {
+            if ((await file.stat()).size > maxBytes) throw new StorageReadLimitError();
+            const chunks: Buffer[] = []; let size = 0;
+            while (size <= maxBytes) {
+              if (signal?.aborted) throw new StorageReadLimitError(408);
+              const buffer = Buffer.alloc(Math.min(65536, maxBytes + 1 - size));
+              const read = await file.read(buffer, 0, buffer.length, null);
+              if (!read.bytesRead) break;
+              size += read.bytesRead;
+              if (size > maxBytes) throw new StorageReadLimitError();
+              chunks.push(buffer.subarray(0, read.bytesRead));
+            }
+            data = Buffer.concat(chunks, size);
+          } finally { await file.close(); }
+        } else data = await readFile(/* turbopackIgnore: true */ realTargetPath, signal ? { signal } : undefined);
         return {
           data,
           mimeType: getRefContentType(ref) ?? "application/octet-stream",
           sizeBytes: data.byteLength,
         };
       } catch (error) {
+        if (error instanceof StorageReadLimitError) throw error;
         if (isMissingFilesystemError(error)) {
           throw new StorageError("Object is missing in local filesystem storage.", {
             code: "missing",

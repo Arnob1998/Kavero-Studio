@@ -51,13 +51,13 @@ export async function GET(request: NextRequest) {
     });
 
     if (upsertError) {
-      console.error("Unable to save Google Drive connection", upsertError);
+      console.error("Unable to save Google Drive connection");
       throw new Error("Unable to save Google Drive connection.");
     }
 
     return redirectWithStatus(request.url, "connected");
-  } catch (connectError) {
-    console.error("Google Drive callback failed", connectError);
+  } catch {
+    console.error("Google Drive callback failed");
     return redirectWithStatus(request.url, "error");
   }
 }

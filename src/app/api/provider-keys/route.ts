@@ -27,7 +27,7 @@ export async function GET() {
     .order("created_at", { ascending: false });
 
   if (error) {
-    console.error("Unable to load provider keys", error);
+    console.error("Unable to load provider keys");
     return NextResponse.json({ error: "Unable to load provider keys." }, { status: 500 });
   }
 
@@ -63,7 +63,7 @@ export async function POST(request: Request) {
   });
 
   if (error) {
-    console.error("Unable to save provider key", error);
+    console.error("Unable to save provider key");
     return NextResponse.json({ error: "Unable to save provider key." }, { status: 500 });
   }
 

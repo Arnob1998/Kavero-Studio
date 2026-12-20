@@ -95,6 +95,8 @@ export type StoredObject = {
 export type ReadObjectInput = {
   userId: string;
   ref: StoredObjectRef;
+  maxBytes?: number;
+  signal?: AbortSignal;
 };
 
 export type ReadObjectResult = {

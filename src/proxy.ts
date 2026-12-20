@@ -10,6 +10,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
+    "/api/:path*", "/canvas/api/:path*",
     "/((?!_next/static|_next/image|favicon.ico|manifest.json|icon.svg|fonts/inter/InterVariable\\.woff2$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

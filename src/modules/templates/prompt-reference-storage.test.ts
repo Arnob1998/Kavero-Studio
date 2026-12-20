@@ -57,7 +57,7 @@ describe("prompt reference storage selection", () => {
     mocks.remove.mockResolvedValue({ ok: true, deleted: 1, unsupportedRefs: [] });
     expect(new Uint8Array(await readPromptReferenceObject("owner", ref) as ArrayBuffer)).toEqual(new Uint8Array([1, 2, 3]));
     await deletePromptReferenceObject("owner", ref);
-    expect(mocks.read).toHaveBeenCalledWith({ userId: "owner", ref, dependencies: {} });
+    expect(mocks.read).toHaveBeenCalledWith({ userId: "owner", ref, maxBytes: 7 * 1024 * 1024, dependencies: {} });
     expect(mocks.remove).toHaveBeenCalledWith({ userId: "owner", refs: [ref], dependencies: {} });
     expect(mocks.driveDelete).not.toHaveBeenCalled();
   });

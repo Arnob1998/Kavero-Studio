@@ -135,8 +135,8 @@ describe("storage object dispatch", () => {
 
   it("deletes managed refs through injected backends", async () => {
     const { storageBackend, deleteObject } = backend();
-    const firstRef = ref({ objectKey: "first", path: "first" });
-    const secondRef = ref({ objectKey: "second", path: "second" });
+    const firstRef = ref({ objectKey: "users/user-1/generated-image/first", path: "users/user-1/generated-image/first" });
+    const secondRef = ref({ objectKey: "users/user-1/generated-image/second", path: "users/user-1/generated-image/second" });
 
     await expect(
       deleteStorageObjects({
@@ -195,4 +195,33 @@ describe("storage object dispatch", () => {
       }),
     ).resolves.toMatchObject({ ok: false, reason: "missing" });
   });
+});
+
+it("checks every managed path before a batch delete or read", async () => {
+  const { storageBackend, readObject, deleteObject } = backend();
+  const dependencies = { managedBackends: { "supabase-storage": storageBackend } };
+  const userId = "user-1";
+  const foreign = ref({ path: "users/user-2/generated-image/image.png" });
+  const result = await deleteStorageObjects({ userId, refs: [ref(), foreign], dependencies });
+  expect(result).toMatchObject({ ok: false, deleted: 0 });
+  expect(deleteObject).not.toHaveBeenCalled();
+  expect((await readStorageObject({ userId, ref: foreign, dependencies })).ok).toBe(false);
+  expect(readObject).not.toHaveBeenCalled();
+});
+
+it("keeps the stricter managed read limit and supports legacy owner paths", async () => {
+  const { storageBackend, readObject } = backend();
+  const key = "user-1/legacy.png";
+  const input = {
+    userId: "user-1", ref: ref({ objectKey: key, path: key }),
+    dependencies: { managedBackends: { "supabase-storage": storageBackend } },
+  };
+  vi.stubEnv("KAVERO_MANAGED_READ_MAX_BYTES", "100");
+  try {
+    await readStorageObject({ ...input, maxBytes: 200 });
+    await readStorageObject({ ...input, maxBytes: 50 });
+    expect(readObject.mock.calls).toMatchObject([[{ maxBytes: 100 }], [{ maxBytes: 50 }]]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

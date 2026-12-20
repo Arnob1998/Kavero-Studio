@@ -1,3 +1,5 @@
+import { maxPromptReferenceImageBytes } from "./prompt-template-limits";
+import { readBoundedStorageData } from "@/modules/storage/bounded-read";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { prepareDrivePromptReference, readDrivePromptReference, deleteDrivePromptReference } from "@/modules/storage/providers/google-drive/prompt-reference-storage";
 import { resolveRuntimeManagedStorageBackend, getRuntimeManagedStorageDispatchDependencies } from "@/modules/storage/managed/runtime";
@@ -43,11 +45,11 @@ export async function readPromptReferenceObject(ownerId: string, ref: StoredObje
     const response = await readDrivePromptReference(ownerId, ref);
     if (response.status === 404) throw new StorageError("Reference file is missing.", { code: "missing", providerId: "google-drive" });
     if (!response.ok || !response.body) throw new Error("Unable to read this Drive reference.");
-    return response.body;
+    return new Uint8Array(await readBoundedStorageData(response.body, maxPromptReferenceImageBytes)).buffer;
   }
   const dependencies = getRuntimeManagedStorageDispatchDependencies();
   if (!dependencies.ok) throw new Error("Managed reference storage is not configured.");
-  const result = await readStorageObject({ userId: ownerId, ref, dependencies: dependencies.dependencies });
+  const result = await readStorageObject({ userId: ownerId, ref, maxBytes: maxPromptReferenceImageBytes, dependencies: dependencies.dependencies });
   if (!result.ok) {
     if (result.reason === "missing") throw new StorageError("Reference file is missing.", { code: "missing", providerId: "kavero-managed" });
     throw new Error("Unable to read the stored reference.");
