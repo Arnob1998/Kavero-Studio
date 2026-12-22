@@ -1,3 +1,4 @@
+vi.mock("./prepare-save-deletion", () => ({ prepareSaveDeletion: vi.fn(async () => null) }));
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { deleteGalleryGeneration } from "./delete-gallery-generation";
 import { deleteStorageObjects } from "@/modules/storage/dispatch/storage-object-dispatch";

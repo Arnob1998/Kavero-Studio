@@ -1,3 +1,4 @@
+import { fetchGoogleDrive, googleDriveResponseError, googleDriveFailure, isGoogleDriveReconnectError as needsDriveReconnect } from "@/lib/google-drive-errors";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { z } from "zod";
 import { getGoogleDriveAccessTokenForUser, markGoogleDriveReconnectRequired } from "@/lib/google-drive";
@@ -863,21 +864,27 @@ async function readSourceImageBytes({
     let accessToken: string | null;
     try {
       accessToken = await getGoogleDriveAccessTokenForUser(userId);
-    } catch {
-      return { response: jsonError("Google Drive needs to be reconnected.", 409) };
+    } catch (error) {
+      const failure = googleDriveFailure(error, "Unable to refresh Google Drive access. Try again shortly.");
+      return { response: jsonError(failure.message, failure.status) };
     }
     if (!accessToken) return { response: jsonError("Google Drive is not connected.", 409) };
 
-    const driveResponse = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?alt=media`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    let driveResponse: Response;
+    try {
+      driveResponse = await fetchGoogleDrive(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?alt=media`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+    } catch (error) {
+      const failure = googleDriveFailure(error, "Unable to load source image from Google Drive. Try again shortly.");
+      return { response: jsonError(failure.message, failure.status) };
+    }
 
     if (!driveResponse.ok) {
-      if (driveResponse.status === 401 || driveResponse.status === 403) {
-        await markGoogleDriveReconnectRequired(userId);
-        return { response: jsonError("Google Drive needs to be reconnected.", 409) };
-      }
-      return { response: jsonError("Unable to load source image from Google Drive.", 502) };
+      const driveError = await googleDriveResponseError(driveResponse, "Unable to load source image from Google Drive.");
+      if (needsDriveReconnect(driveError)) await markGoogleDriveReconnectRequired(userId);
+      const failure = googleDriveFailure(driveError, "Unable to load source image from Google Drive.");
+      return { response: jsonError(failure.message, failure.status) };
     }
 
     return { sourceBase64: Buffer.from(await driveResponse.arrayBuffer()).toString("base64") };

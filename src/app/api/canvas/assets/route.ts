@@ -1,4 +1,7 @@
+import { persistUploadMetadata } from "@/modules/storage/persist-upload-metadata";
+import { googleDriveFailure } from "@/lib/google-drive-errors";
 import { NextResponse } from "next/server";
+import { parseLibraryPage, libraryPage, timeCursorFilter } from "@/lib/library-pagination";
 import {
   createGoogleDriveFolder,
   deleteGoogleDriveFile,
@@ -31,49 +34,31 @@ type CanvasAssetStorageProviderSelection =
   | { providerId: "google-drive"; invalidProviderId?: string }
   | { providerId: "kavero-managed"; invalidProviderId?: undefined };
 
-export async function GET() {
-  const user = await getCanvasUser();
+export async function GET(request?: Request) {
+  const user = await getCanvasUser(request);
   if (!user) return jsonError("Unauthorized", 401);
   const access = await requireCanvasAccess(user.id);
   if (access.response) return access.response;
-
   const { admin, response } = requireCanvasAdmin();
   if (!admin) return response;
-
-  const [{ data: assets, error: assetsError }, { count: designCount }, { count: pageCount }] =
-    await Promise.all([
-      admin
-        .from("canvas_assets")
-        .select(
-          "id, original_name, content_type, size_bytes, public_url, drive_file_id, drive_file_name, drive_web_view_link, drive_status, storage_ref, storage_kind, storage_status, storage_metadata, storage_external_id, storage_external_url, last_used_at, created_at",
-        )
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false }),
-      admin
-        .from("canvas_designs")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", user.id),
-      admin
-        .from("canvas_pages")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", user.id),
-    ]);
-
-  if (assetsError) return jsonError("Unable to load canvas assets.", 500);
-
-  const assetRows = assets ?? [];
-  const usedBytes = assetRows.reduce((total, asset) => total + (asset.size_bytes ?? 0), 0);
-
+  let page;
+  try { page = parseLibraryPage(request, "assets"); }
+  catch { return jsonError("Invalid asset page.", 400); }
+  let query = admin.from("canvas_assets").select(
+    "id, original_name, content_type, size_bytes, public_url, drive_file_id, drive_file_name, drive_web_view_link, drive_status, storage_provider, storage_ref, storage_kind, storage_status, last_used_at, created_at",
+  ).eq("user_id", user.id).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(page.limit + 1);
+  if (page.cursor) query = query.or(timeCursorFilter("created_at", page.cursor));
+  const [{ data, error }, usage] = await Promise.all([
+    query,
+    page.includeUsage ? admin.rpc("canvas_library_usage", { p_user_id: user.id }) : Promise.resolve({ data: null, error: null }),
+  ]);
+  if (error) return jsonError("Unable to load canvas assets.", 500);
+  if (usage.error) return jsonError("Unable to load library totals. Check the library reads migration.", 503);
+  const result = libraryPage(data ?? [], page.limit, "assets");
   return NextResponse.json({
-    assets: assetRows,
-    usage: {
-      designs: designCount ?? 0,
-      pages: pageCount ?? 0,
-      assets: assetRows.length,
-      assetBytes: usedBytes,
-    },
-    limits: CANVAS_LIMITS,
-  });
+    assets: result.items, nextCursor: result.nextCursor,
+    ...(page.includeUsage ? { usage: usage.data } : {}), limits: CANVAS_LIMITS,
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request: Request) {
@@ -111,8 +96,9 @@ export async function POST(request: Request) {
   let accessToken: string | null;
   try {
     accessToken = await getGoogleDriveAccessTokenForUser(user.id);
-  } catch {
-    return jsonError("Google Drive needs to be reconnected.", 409);
+  } catch (error) {
+    const failure = googleDriveFailure(error, "Unable to refresh Google Drive access. Try again shortly.");
+    return jsonError(failure.message, failure.status);
   }
 
   if (!accessToken) return jsonError("Google Drive is not connected.", 409);
@@ -133,7 +119,8 @@ export async function POST(request: Request) {
         return jsonError("Google Drive needs to be reconnected.", 409);
       }
 
-      return jsonError("Unable to create Canvas asset folder.", 502);
+      const failure = googleDriveFailure(error, "Unable to create Canvas asset folder.");
+      return jsonError(failure.message, failure.status);
     }
   }
 
@@ -160,7 +147,8 @@ export async function POST(request: Request) {
       return jsonError("Google Drive needs to be reconnected.", 409);
     }
 
-    return jsonError("Unable to upload image to Google Drive.", 502);
+    const failure = googleDriveFailure(error, "Unable to upload image to Google Drive.");
+    return jsonError(failure.message, failure.status);
   }
 
   const publicUrl = `/api/canvas/assets/${assetId}`;
@@ -186,9 +174,9 @@ export async function POST(request: Request) {
     status: "available",
     version: 1,
   };
-  const { data: asset, error: insertError } = await admin
-    .from("canvas_assets")
-    .insert({
+  const result = await persistUploadMetadata({
+    admin, table: "canvas_assets", identity: { storage_provider: "google-drive", storage_ref: storageRef },
+    row: {
       id: assetId,
       user_id: user.id,
       storage_provider: "google-drive",
@@ -215,14 +203,19 @@ export async function POST(request: Request) {
       },
       storage_external_id: driveFileId,
       storage_external_url: uploaded.webViewLink ?? null,
-    })
-    .select(
-      "id, original_name, content_type, size_bytes, public_url, drive_file_id, drive_file_name, drive_web_view_link, drive_status, last_used_at, created_at",
-    )
-    .single();
+    },
+    returning: "id, original_name, content_type, size_bytes, public_url, drive_file_id, drive_file_name, drive_web_view_link, drive_status, last_used_at, created_at",
+  });
 
-  if (insertError) return jsonError("Image uploaded, but asset metadata could not be saved.", 500);
-  return NextResponse.json({ asset });
+  if (result.status === "failed") {
+    if (result.safeToClean) {
+      await deleteGoogleDriveFile(accessToken, driveFileId).catch(error => console.error("Unable to clean up rejected Drive asset upload", error));
+      return jsonError("Image uploaded, but asset metadata could not be saved.", 500);
+    }
+    console.error("Canvas asset metadata confirmation pending", { assetId, storageRef });
+    return NextResponse.json({ error: "The save could not be confirmed. The uploaded file was retained. Check your library before uploading again.", recovery: { assetId } }, { status: 503 });
+  }
+  return NextResponse.json({ asset: result.row });
 }
 
 function getCanvasAssetStorageProviderFromEnv(
@@ -271,6 +264,7 @@ async function uploadManagedCanvasAsset({
   const objectKey = `users/${safePathSegment(userId)}/canvas-assets/${assetId}/${objectName}`;
   const publicUrl = `/api/canvas/assets/${assetId}`;
   let uploadedRef: StoredObjectRef | null = null;
+  let metadataAttempted = false;
 
   try {
     const uploaded = await backend.uploadObject({
@@ -288,9 +282,10 @@ async function uploadManagedCanvasAsset({
     });
     uploadedRef = uploaded.ref;
 
-    const { data: asset, error: insertError } = await admin
-      .from("canvas_assets")
-      .insert({
+    metadataAttempted = true;
+    const result = await persistUploadMetadata({
+      admin, table: "canvas_assets", identity: { storage_provider: "kavero-managed", storage_ref: uploaded.ref },
+      row: {
         id: assetId,
         user_id: userId,
         storage_provider: "kavero-managed",
@@ -317,20 +312,22 @@ async function uploadManagedCanvasAsset({
         },
         storage_external_id: null,
         storage_external_url: null,
-      })
-      .select(
-        "id, original_name, content_type, size_bytes, public_url, drive_file_id, drive_file_name, drive_web_view_link, drive_status, last_used_at, created_at",
-      )
-      .single();
+      },
+      returning: "id, original_name, content_type, size_bytes, public_url, drive_file_id, drive_file_name, drive_web_view_link, drive_status, last_used_at, created_at",
+    });
 
-    if (insertError) {
-      await cleanupManagedCanvasAssetUpload({ userId, backend, ref: uploadedRef });
-      return jsonError("Image uploaded, but asset metadata could not be saved.", 500);
+    if (result.status === "failed") {
+      if (result.safeToClean) {
+        await cleanupManagedCanvasAssetUpload({ userId, backend, ref: uploadedRef });
+        return jsonError("Image uploaded, but asset metadata could not be saved.", 500);
+      }
+      console.error("Canvas asset metadata confirmation pending", { assetId, storageRef: uploadedRef });
+      return NextResponse.json({ error: "The save could not be confirmed. The uploaded file was retained. Check your library before uploading again.", recovery: { assetId } }, { status: 503 });
     }
 
-    return NextResponse.json({ asset });
+    return NextResponse.json({ asset: result.row });
   } catch (error) {
-    if (uploadedRef) {
+    if (uploadedRef && !metadataAttempted) {
       await cleanupManagedCanvasAssetUpload({ userId, backend, ref: uploadedRef });
     }
     console.error("Unable to upload image to managed storage", error);
@@ -427,8 +424,9 @@ export async function DELETE(request: Request) {
     let accessToken: string | null;
     try {
       accessToken = await getGoogleDriveAccessTokenForUser(user.id);
-    } catch {
-      return jsonError("Google Drive needs to be reconnected before deleting these assets.", 409);
+    } catch (error) {
+      const failure = googleDriveFailure(error, "Unable to refresh Google Drive access. Try again shortly.");
+      return jsonError(failure.message, failure.status);
     }
 
     if (!accessToken) return jsonError("Google Drive is not connected.", 409);
@@ -443,7 +441,8 @@ export async function DELETE(request: Request) {
         return jsonError("Google Drive needs to be reconnected before deleting these assets.", 409);
       }
 
-      return jsonError("Unable to delete one or more assets from Google Drive.", 502);
+      const failure = googleDriveFailure(deleteError, "Unable to delete one or more assets from Google Drive.");
+      return jsonError(failure.message, failure.status);
     }
   }
 

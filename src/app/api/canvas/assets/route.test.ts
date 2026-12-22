@@ -1,3 +1,4 @@
+import { GoogleDriveApiError } from "@/lib/google-drive-errors";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -91,13 +92,19 @@ function createCanvasAssetsAdmin(options: {
 
   const countEq = vi.fn(async () => countResult);
   const assetQueryResult = Promise.resolve(assetsResult);
-  const assetQuery = {
+  const assetQuery: any = {
     in: vi.fn(async () => assetsResult),
     then: assetQueryResult.then.bind(assetQueryResult),
   };
+  const reconcileSingle = vi.fn(async (): Promise<{ data: Record<string, unknown> | null; error: unknown }> => ({ data: null, error: null }));
+  assetQuery.eq = vi.fn(() => assetQuery);
+  assetQuery.maybeSingle = reconcileSingle;
   const assetLimit = vi.fn(() => assetQuery);
   const assetOrder = vi.fn(() => assetQuery);
-  const assetEq = vi.fn(() => ({ order: assetOrder, limit: assetLimit }));
+  assetQuery.order = assetOrder;
+  assetQuery.limit = assetLimit;
+  assetQuery.or = vi.fn(() => assetQuery);
+  const assetEq = vi.fn(() => assetQuery);
   const select = vi.fn((_columns?: string, options?: { count?: string; head?: boolean }) => {
     if (options?.count === "exact" && options.head === true) {
       return { eq: countEq };
@@ -107,7 +114,7 @@ function createCanvasAssetsAdmin(options: {
   });
   const insertSingle = vi.fn(async () => insertResult);
   const insertSelect = vi.fn(() => ({ single: insertSingle }));
-  const insert = vi.fn(() => ({ select: insertSelect }));
+  const insert = vi.fn((_row: Record<string, unknown>) => ({ select: insertSelect }));
   const deleteIn = vi.fn(async () => deleteRowsResult);
   const deleteEq = vi.fn(() => ({ in: deleteIn }));
   const deleteRows = vi.fn(() => ({ eq: deleteEq }));
@@ -139,6 +146,11 @@ function createCanvasAssetsAdmin(options: {
 
   return {
     from,
+    rpc: vi.fn(async () => ({ error: null, data: {
+      designs: designCountResult.count, pages: pageCountResult.count,
+      assets: assetsResult.data?.length ?? 0,
+      assetBytes: (assetsResult.data ?? []).reduce((total, asset) => total + Number(asset.size_bytes ?? 0), 0),
+    } })),
     __mocks: {
       countEq,
       select,
@@ -146,6 +158,7 @@ function createCanvasAssetsAdmin(options: {
       assetOrder,
       assetLimit,
       assetQuery,
+      reconcileSingle,
       insert,
       insertSelect,
       insertSingle,
@@ -169,6 +182,7 @@ function setDefaultMocks(admin = createCanvasAssetsAdmin()) {
   mocks.requireCanvasAccess.mockResolvedValue({ response: null });
   mocks.requireCanvasAdmin.mockReturnValue({ admin, response: null });
   mocks.getGoogleDriveAccessTokenForUser.mockResolvedValue("drive-token");
+  mocks.deleteGoogleDriveFile.mockResolvedValue(undefined);
   mocks.getGoogleDriveConnection.mockResolvedValue({
     id: "connection-1",
     user_id: "user-1",
@@ -395,7 +409,7 @@ describe("canvas assets API", () => {
         },
       }),
     );
-    mocks.resolveRuntimeManagedStorageBackend.mockReturnValueOnce({ ok: true, backend });
+    mocks.resolveRuntimeManagedStorageBackend.mockReturnValue({ ok: true, backend });
 
     const response = await POST(imageRequest());
 
@@ -448,7 +462,7 @@ describe("canvas assets API", () => {
     process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
     const backend = managedBackend("local-filesystem");
     const admin = setDefaultMocks();
-    mocks.resolveRuntimeManagedStorageBackend.mockReturnValueOnce({ ok: true, backend });
+    mocks.resolveRuntimeManagedStorageBackend.mockReturnValue({ ok: true, backend });
 
     const response = await POST(imageRequest());
 
@@ -491,15 +505,47 @@ describe("canvas assets API", () => {
     expect(mocks.uploadGoogleDriveFile).not.toHaveBeenCalled();
   });
 
-  it("cleans up a managed upload when metadata insert fails", async () => {
+  it.each(["google-drive", "kavero-managed"])("recovers a committed %s asset insert after a lost response", async provider => {
+    process.env.KAVERO_STORAGE_PROVIDER = provider;
+    const db = setDefaultMocks(createCanvasAssetsAdmin({ insertResult: { data: null, error: new Error("lost response") } }));
+    const backend = managedBackend();
+    mocks.resolveRuntimeManagedStorageBackend.mockReturnValue({ ok: true, backend });
+    db.__mocks.reconcileSingle.mockImplementation(async () => ({ data: db.__mocks.insert.mock.calls[0][0], error: null }));
+    const response = await POST(imageRequest());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ asset: { id: "asset-fixed-id" } });
+    expect(db.__mocks.insert).toHaveBeenCalledTimes(1);
+    expect(db.__mocks.assetEq).toHaveBeenCalledWith("id", "asset-fixed-id");
+    expect(db.__mocks.assetQuery.eq).toHaveBeenCalledWith("user_id", "user-1");
+    expect(backend.deleteObject).not.toHaveBeenCalled();
+    expect(mocks.deleteGoogleDriveFile).not.toHaveBeenCalled();
+  });
+
+  it.each(["google-drive", "kavero-managed"])("retains a %s upload and its recovery ID when database state remains unknown", async provider => {
+    process.env.KAVERO_STORAGE_PROVIDER = provider;
+    const db = setDefaultMocks(createCanvasAssetsAdmin({ insertResult: { data: null, error: new Error("lost response") } }));
+    const backend = managedBackend();
+    mocks.resolveRuntimeManagedStorageBackend.mockReturnValue({ ok: true, backend });
+    const response = await POST(imageRequest());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining("retained"), recovery: { assetId: "asset-fixed-id" } });
+    expect(db.__mocks.insert).toHaveBeenCalledTimes(1);
+    expect(db.__mocks.insert.mock.calls[0][0].id).toBe("asset-fixed-id");
+    expect(backend.uploadObject).toHaveBeenCalledTimes(provider === "kavero-managed" ? 1 : 0);
+    expect(mocks.uploadGoogleDriveFile).toHaveBeenCalledTimes(provider === "google-drive" ? 1 : 0);
+    expect(backend.deleteObject).not.toHaveBeenCalled();
+    expect(mocks.deleteGoogleDriveFile).not.toHaveBeenCalled();
+  });
+
+  it("cleans up a managed upload after confirmed metadata rejection", async () => {
     process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
     const backend = managedBackend();
     setDefaultMocks(
       createCanvasAssetsAdmin({
-        insertResult: { data: null, error: new Error("insert failed") },
+        insertResult: { data: null, error: { code: "23514", message: "constraint rejected insert" } },
       }),
     );
-    mocks.resolveRuntimeManagedStorageBackend.mockReturnValueOnce({ ok: true, backend });
+    mocks.resolveRuntimeManagedStorageBackend.mockReturnValue({ ok: true, backend });
 
     const response = await POST(imageRequest());
 
@@ -566,9 +612,19 @@ describe("canvas assets API", () => {
       ],
     });
     expect(admin.__mocks.select).toHaveBeenCalledWith(
-      "id, original_name, content_type, size_bytes, public_url, drive_file_id, drive_file_name, drive_web_view_link, drive_status, storage_ref, storage_kind, storage_status, storage_metadata, storage_external_id, storage_external_url, last_used_at, created_at",
+      "id, original_name, content_type, size_bytes, public_url, drive_file_id, drive_file_name, drive_web_view_link, drive_status, storage_provider, storage_ref, storage_kind, storage_status, last_used_at, created_at",
     );
+    expect(admin.__mocks.assetLimit).toHaveBeenCalledWith(25);
     expect(admin.__mocks.assetLimit).not.toHaveBeenCalledWith(200);
+  });
+  it("skips aggregate reads for the editor sidebar and rejects oversized pages", async () => {
+    const admin = setDefaultMocks();
+    const response = await GET(new Request("http://localhost/api/canvas/assets?usage=0"));
+    expect(response.status).toBe(200);
+    expect(await response.json()).not.toHaveProperty("usage");
+    expect(admin.rpc).not.toHaveBeenCalled();
+    expect(admin.__mocks.assetLimit).toHaveBeenCalledWith(25);
+    expect((await GET(new Request("http://localhost/api/canvas/assets?limit=101"))).status).toBe(400);
   });
 
   it("returns the current missing-token response without uploading", async () => {
@@ -593,6 +649,15 @@ describe("canvas assets API", () => {
     expect(mocks.markGoogleDriveReconnectRequired).toHaveBeenCalledWith("user-1");
   });
 
+  it("reports a full Drive without disabling the connection or repeating the upload", async () => {
+    mocks.uploadGoogleDriveFile.mockRejectedValueOnce(new GoogleDriveApiError("quota", 403, "storageQuotaExceeded"));
+    const response = await POST(imageRequest());
+    expect(response.status).toBe(507);
+    expect(await response.json()).toEqual({ error: expect.stringContaining("storage is full") });
+    expect(mocks.markGoogleDriveReconnectRequired).not.toHaveBeenCalled();
+    expect(mocks.uploadGoogleDriveFile).toHaveBeenCalledTimes(1);
+  });
+
   it("returns the current Drive upload failure response for non-reconnect errors", async () => {
     mocks.uploadGoogleDriveFile.mockRejectedValueOnce(new Error("Drive failed"));
     mocks.isGoogleDriveReconnectError.mockReturnValueOnce(false);
@@ -606,7 +671,7 @@ describe("canvas assets API", () => {
   it("returns the current metadata insert failure response after upload", async () => {
     setDefaultMocks(
       createCanvasAssetsAdmin({
-        insertResult: { data: null, error: new Error("insert failed") },
+        insertResult: { data: null, error: { code: "23514", message: "constraint rejected insert" } },
       }),
     );
 

@@ -63,20 +63,20 @@ export function getSettingsCopy(profile?: string | null): SettingsCopy {
     overviewDescription:
       "Manage your profile, workspace preferences, API access, and connected storage.",
     storageStat: {
-      value: "Drive",
+      value: "Storage",
       helper: "Connected storage",
     },
     storageQuickActionLabel: "Connect storage",
     storagePageDescription:
-      "Connect a scoped Google Drive folder so generated images and history can be saved to your storage.",
+      "Choose where your images and design assets are saved, and manage your storage connections.",
     storagePanel: {
-      title: "Google Drive",
+      title: "Connected storage",
       description:
-        "Kavero creates a dedicated folder and only requests file access for Drive files it creates.",
+        "Connect a provider to keep your images and design assets in your storage account.",
       badge: "Connected",
       details: [],
       summaryTitle: "Gallery storage",
-      summaryDescription: "New generations are saved to Drive and listed in Gallery.",
+      summaryDescription: "Saved generations are listed in Gallery.",
     },
   };
 }

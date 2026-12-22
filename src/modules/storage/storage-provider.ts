@@ -4,6 +4,7 @@ export const storagePurposes = [
   "canvas-asset",
   "canvas-export",
   "imported-file",
+  "prompt-reference",
 ] as const;
 
 export type StoragePurpose = (typeof storagePurposes)[number];
@@ -94,6 +95,8 @@ export type StoredObject = {
 export type ReadObjectInput = {
   userId: string;
   ref: StoredObjectRef;
+  maxBytes?: number;
+  signal?: AbortSignal;
 };
 
 export type ReadObjectResult = {

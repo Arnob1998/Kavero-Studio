@@ -1,4 +1,10 @@
 "use client";
+import { useLibraryOwner } from "@/modules/shared/library-query-boundary";
+import { invalidateLibrary, isLibraryOwner } from "@/modules/shared/library-query-cache";
+import { GenerationSaveControls } from "./generation-save-controls";
+import { useGenerationSubmissions } from "./use-generation-submissions";
+import { SubmissionRecoveryPanel } from "./submission-recovery-panel";
+import { useSaveRecovery } from "./use-save-recovery";
 
 import Link from "next/link";
 import type { ChangeEvent, ComponentType, DragEvent } from "react";
@@ -79,6 +85,9 @@ import {
   readFileAsDataUrl,
 } from "../utils/client-helpers";
 import { ensureGenerateStorageReady } from "../utils/generate-storage-policy";
+import { appendUniqueItems } from "@/modules/shared/list-items";
+import { loadPromptLibraryPage, loadPromptPreset, preparePromptReferenceInputs, recoverPreparedPromptReferences, queuePromptReferenceCleanup } from "../services/prompt-library";
+import { maxPromptReferenceImages } from "@/modules/templates/prompt-template-limits";
 import {
   shouldBlockImageGenerationForMissingGeminiKey,
   shouldOpenImageGenerationGeminiKeyGate,
@@ -955,6 +964,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     if(connectOwnerId&&sessionStorage.getItem("kavero-connect-source")==="computer"){setConnectSource(true);setLocalSource(false);}
   }, [localEnabled,connectOwnerId]);
   const modelProvider = useModelProviderSettings();
+  const libraryOwner = useLibraryOwner();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeSetting, setActiveSetting] = useState<SettingKey>("aspect");
   const [settings, setSettings] = useState<Record<SettingKey, string>>(defaultSettings);
@@ -970,8 +980,16 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>("idle");
   const [uploadMessage, setUploadMessage] = useState("");
   const [cloudRun, setActiveRun] = useState<GenerationRun | null>(null);
-  const activeRun = localSource ? localRun : cloudRun;
   const [generationHistory, setGenerationHistory] = useState<GenerationRun[]>([]);
+  const saveRecovery = useSaveRecovery(!localSource && !connectSource, cloudRun, next => {
+    setActiveRun(next);
+    setGenerationHistory(current => next ? current.map(item => item.id === next.id ? next : item) : []);
+  });
+  const submissions = useGenerationSubmissions(!localSource && !connectSource ? saveRecovery.owner : null, saveRecovery.isCurrentOwner, run => {
+    setActiveRun(run);
+    setGenerationHistory(current => [run, ...current.filter(item => item.id !== run.id)].slice(0, 10));
+  });
+  const activeRun = localSource ? localRun : (cloudRun?.ownerId && cloudRun.ownerId !== saveRecovery.owner) || (cloudRun?.saveRecovery && cloudRun.saveRecovery.ownerId !== saveRecovery.owner) ? null : cloudRun;
   const [cloudGenerating, setIsGenerating] = useState(false);
   const isGenerating = localSource ? localRuntime.pending : cloudGenerating;
   const [cloudGenerationError, setCloudGenerationError] = useState<string | null>(null);
@@ -989,13 +1007,27 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   const [isComposerRaised, setIsComposerRaised] = useState(false);
   const [loadingStep, setLoadingStep] = useState(0);
   const [promptSearch, setPromptSearch] = useState("");
+  const [promptListLoading, setPromptListLoading] = useState(true);
+  const [loadingMorePrompts, setLoadingMorePrompts] = useState(false);
+  const [nextPromptCursor, setNextPromptCursor] = useState<string | null>(null);
+  const [promptListError, setPromptListError] = useState<string | null>(null);
+  const [promptListReload, setPromptListReload] = useState(0);
+  const promptListEpochRef = useRef(0);
+  const promptListBusyRef = useRef(false);
   const [promptIconSearch, setPromptIconSearch] = useState("");
-  const [promptPresets, setPromptPresets] = useState<PromptPreset[]>(initialPromptPresets);
+  const [storedPromptPresets, setPromptPresets] = useState<PromptPreset[]>(initialPromptPresets);
+  const [promptPresetsOwner, setPromptPresetsOwner] = useState<string | null | undefined>();
+  const promptPresets = promptPresetsOwner === libraryOwner.ownerId ? storedPromptPresets : initialPromptPresets;
   const [promptLibraryStatus, setPromptLibraryStatus] = useState<"idle" | "loading" | "saving" | "error">("idle");
   const [promptLibraryMessage, setPromptLibraryMessage] = useState("");
   const [promptDialogMode, setPromptDialogMode] = useState<"create" | "edit" | "preview" | null>(null);
   const [previewReference, setPreviewReference] = useState<ReferenceImage | null>(null);
   const [activePromptId, setActivePromptId] = useState<string | null>(null);
+  const activePromptIdRef = useRef(activePromptId);
+  activePromptIdRef.current = activePromptId;
+  const promptActionRef = useRef(0);
+  const promptLoadsRef = useRef(new Map<string, Promise<PromptPreset>>());
+  const originalPromptReferencesRef = useRef<PresetReferenceImage[] | undefined>(undefined);
   const [promptIconPanelOpen, setPromptIconPanelOpen] = useState(false);
   const [draftPrompt, setDraftPrompt] = useState<PromptPreset>({
     id: "",
@@ -1004,6 +1036,8 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     prompt: "",
     referenceImages: [],
   });
+  const latestPromptDraftRef = useRef(draftPrompt);
+  latestPromptDraftRef.current = draftPrompt;
   const [workspaceStatus, setWorkspaceStatus] = useState<WorkspaceStatusResponse | null>(null);
   const [gateDialog, setGateDialog] = useState<GateDialog | null>(null);
   const gateDialogResolverRef = useRef<((value: boolean) => void) | null>(null);
@@ -1277,51 +1311,80 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     modelProvider.settings?.selected?.imageGenerationModelAlias,
   ]);
 
+  const previousPromptOwner = useRef(libraryOwner.ownerId);
   useEffect(() => {
-    let isMounted = true;
+    if (previousPromptOwner.current === libraryOwner.ownerId) return;
+    const hadOwner = typeof previousPromptOwner.current === "string";
+    previousPromptOwner.current = libraryOwner.ownerId;
+    promptActionRef.current++; promptLoadsRef.current.clear();
+    setPromptPresets(initialPromptPresets); setActivePromptId(null); setPromptDialogMode(null);
+    setDraftPrompt({ id: "", name: "", thumbnailIcon: DEFAULT_PROMPT_ICON, prompt: "", referenceImages: [] });
+    setPromptLibraryStatus("idle"); setPromptLibraryMessage("");
+    originalPromptReferencesRef.current = undefined;
+    if (hadOwner) { setReferenceImages([]); setPromptText(""); setPreviewReference(null); }
+  }, [libraryOwner.ownerId]);
 
-    async function loadPromptTemplates() {
-      setPromptLibraryStatus("loading");
-
-      try {
-        const response = await fetch("/api/prompt-templates");
-
-        if (response.status === 401) {
-          if (!isMounted) return;
-          setPromptPresets(initialPromptPresets);
-          setPromptLibraryStatus("idle");
-          setPromptLibraryMessage("");
-          return;
-        }
-
-        if (!response.ok) {
-          throw new Error("Unable to load saved prompts.");
-        }
-
-        const payload = (await response.json()) as {
-          promptTemplates?: PromptTemplateRecord[];
-        };
-        const savedPrompts = (payload.promptTemplates ?? []).map(promptTemplateToPreset);
-
-        if (!isMounted) return;
-
-        setPromptPresets([...savedPrompts, ...initialPromptPresets]);
-        setPromptLibraryStatus("idle");
-        setPromptLibraryMessage("");
-      } catch (error) {
-        if (!isMounted) return;
-
-        setPromptLibraryStatus("error");
-        setPromptLibraryMessage(error instanceof Error ? error.message : "Unable to load saved prompts.");
-      }
+  useEffect(() => {
+    const epoch = ++promptListEpochRef.current;
+    const owner = libraryOwner.ownerId;
+    if (!owner) {
+      setPromptPresets(initialPromptPresets); setPromptPresetsOwner(owner); setNextPromptCursor(null);
+      setPromptListLoading(owner === undefined); setLoadingMorePrompts(false); promptListBusyRef.current = false;
+      return;
     }
+    promptListBusyRef.current = true;
+    setPromptListLoading(true);
+    setLoadingMorePrompts(false);
+    setNextPromptCursor(null);
+    setPromptListError(null);
+    const timer = setTimeout(() => {
+      void loadPromptLibraryPage(promptSearch, undefined, fetch, owner).then((page) => {
+        if (epoch !== promptListEpochRef.current || !isLibraryOwner(owner)) return;
+        setPromptPresetsOwner(owner);
+        setPromptPresets((current) => {
+          if (!page.authenticated) return initialPromptPresets;
+          const known = new Map(current.map((preset) => [preset.id, preset]));
+          const incoming = page.promptTemplates.map(promptTemplateToPreset).map((preset) => {
+            const cached = known.get(preset.id);
+            return cached && cached.referencesLoaded !== false
+              && (cached.updatedAt === preset.updatedAt || cached.id === activePromptIdRef.current) ? cached : preset;
+          });
+          const active = current.find((preset) => preset.persisted && preset.id === activePromptIdRef.current);
+          return [...incoming, ...(active && !incoming.some((preset) => preset.id === active.id) ? [active] : []), ...initialPromptPresets];
+        });
+        setNextPromptCursor(page.nextCursor);
+        if (page.authenticated && !promptSearch.trim()) queuePromptReferenceCleanup();
+      }).catch((error) => {
+        if (epoch === promptListEpochRef.current) setPromptListError(error instanceof Error ? error.message : "Unable to load saved prompts.");
+      }).finally(() => {
+        if (epoch === promptListEpochRef.current) { promptListBusyRef.current = false; setPromptListLoading(false); }
+      });
+    }, promptSearch.trim() ? 250 : 0);
+    return () => { clearTimeout(timer); promptListEpochRef.current++; };
+  }, [promptSearch, promptListReload, libraryOwner.ownerId, libraryOwner.revision]);
 
-    void loadPromptTemplates();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  const loadMorePrompts = async () => {
+    const owner = libraryOwner.ownerId;
+    if (!owner || !isLibraryOwner(owner) || !nextPromptCursor || promptListBusyRef.current) return;
+    const epoch = promptListEpochRef.current;
+    promptListBusyRef.current = true;
+    setLoadingMorePrompts(true);
+    setPromptListError(null);
+    try {
+      const page = await loadPromptLibraryPage(promptSearch, nextPromptCursor, fetch, owner);
+      if (epoch !== promptListEpochRef.current || !isLibraryOwner(owner)) return;
+      if (!page.authenticated) throw new Error("Sign in to load more prompts.");
+      setPromptPresets((current) => {
+        const saved = current.filter((preset) => preset.persisted);
+        return [...appendUniqueItems(saved, page.promptTemplates.map(promptTemplateToPreset)), ...initialPromptPresets];
+      });
+      setNextPromptCursor(page.nextCursor);
+    } catch (error) {
+      if (epoch === promptListEpochRef.current) setPromptListError(error instanceof Error ? error.message : "Unable to load more prompts.");
+    } finally {
+      if (epoch === promptListEpochRef.current) { promptListBusyRef.current = false; setLoadingMorePrompts(false); }
+    }
+  };
 
   useEffect(() => {
     if (referenceImages.length <= referenceImageLimit) return;
@@ -1340,6 +1403,10 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   }, [activeModelOption.label, referenceImages.length, supportsReferenceImages, uploadMessage]);
 
   const openCreatePrompt = () => {
+    promptActionRef.current++;
+    originalPromptReferencesRef.current = undefined;
+    setPromptLibraryStatus("idle");
+    setPromptLibraryMessage("");
     if (!workspaceStatus?.authenticated) {
       void requireSignedIn();
       return;
@@ -1358,12 +1425,61 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     setPromptDialogMode("create");
   };
 
-  const openEditPrompt = (preset: PromptPreset) => {
+  const ensurePromptLoaded = async (preset: PromptPreset) => {
+    if (!preset.persisted) return preset;
+    const owner = libraryOwner.ownerId;
+    if (!owner || !isLibraryOwner(owner)) throw new Error("Verify your prompt library account first.");
+    if (preset.referencesLoaded !== false) return preset;
+    let pending = promptLoadsRef.current.get(preset.id);
+    if (!pending) {
+      pending = loadPromptPreset(preset, fetch, owner);
+      promptLoadsRef.current.set(preset.id, pending);
+    }
+    try {
+      const loaded = await pending;
+      if (!isLibraryOwner(owner)) throw new Error("Prompt library account changed.");
+      setPromptPresets((current) => current.map((item) => item.id === loaded.id ? loaded : item));
+      return loaded;
+    } finally {
+      if (promptLoadsRef.current.get(preset.id) === pending) promptLoadsRef.current.delete(preset.id);
+    }
+  };
+
+  const closePromptDialog = () => {
+    promptActionRef.current++;
+    if (promptLibraryStatus === "loading") {
+      setPromptLibraryStatus("idle");
+      setPromptLibraryMessage("");
+    }
+    setPromptDialogMode(null);
+  };
+
+  const openEditPrompt = async (preset: PromptPreset) => {
     if (preset.persisted && !workspaceStatus?.authenticated) {
       void requireSignedIn();
       return;
     }
 
+    const action = ++promptActionRef.current;
+    setActivePromptId(preset.id);
+    if (preset.referencesLoaded === false) {
+      setPromptDialogMode("preview");
+      setPromptLibraryStatus("loading");
+      setPromptLibraryMessage("Loading prompt images...");
+    }
+    try {
+      preset = await ensurePromptLoaded(preset);
+      if (promptActionRef.current !== action) return;
+    } catch (error) {
+      if (promptActionRef.current === action) {
+        setPromptLibraryStatus("error");
+        setPromptLibraryMessage(error instanceof Error ? error.message : "Unable to load this prompt.");
+      }
+      return;
+    }
+    setPromptLibraryStatus("idle");
+    setPromptLibraryMessage("");
+    originalPromptReferencesRef.current = preset.referenceImages;
     setDraftPrompt({
       ...preset,
       thumbnailIcon: normalizePromptIcon(preset.thumbnailIcon),
@@ -1375,9 +1491,26 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     setPromptDialogMode("edit");
   };
 
-  const openPreviewPrompt = (preset: PromptPreset) => {
+  const openPreviewPrompt = async (preset: PromptPreset) => {
+    const action = ++promptActionRef.current;
     setActivePromptId(preset.id);
     setPromptDialogMode("preview");
+    setPromptLibraryStatus("idle");
+    setPromptLibraryMessage("");
+    if (preset.referencesLoaded !== false) return;
+    setPromptLibraryStatus("loading");
+    setPromptLibraryMessage("Loading prompt images...");
+    try {
+      await ensurePromptLoaded(preset);
+      if (promptActionRef.current !== action) return;
+      setPromptLibraryStatus("idle");
+      setPromptLibraryMessage("");
+    } catch (error) {
+      if (promptActionRef.current === action) {
+        setPromptLibraryStatus("error");
+        setPromptLibraryMessage(error instanceof Error ? error.message : "Unable to load this prompt.");
+      }
+    }
   };
 
   const resolvePresetReferenceImage = async (image: PresetReferenceImage): Promise<ReferenceImage> => {
@@ -1412,6 +1545,23 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
 
   const usePrompt = async (preset: PromptPreset) => {
     if(localSource && localRuntime.retained){setLocalSwitchError("Finish the current request before applying another prompt.");return;}
+    const action = ++promptActionRef.current;
+    try {
+      if (preset.referencesLoaded === false) {
+        setPromptLibraryStatus("loading");
+        setPromptLibraryMessage("Loading prompt images...");
+      }
+      preset = await ensurePromptLoaded(preset);
+      if (promptActionRef.current !== action) return;
+      setPromptLibraryStatus("idle");
+      setPromptLibraryMessage("");
+    } catch (error) {
+      if (promptActionRef.current === action) {
+        setPromptLibraryStatus("error");
+        setPromptLibraryMessage(error instanceof Error ? error.message : "Unable to load this prompt.");
+      }
+      return;
+    }
     if(localSource && preset.referenceImages?.length){setLocalSwitchError("This preset includes reference images. Choose an editing-capable model before applying it.");return;}
     discardSequencePlan();
     const presetPrompt = preset.prompt.trim();
@@ -1441,6 +1591,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
 
     try {
       const nextImages = await Promise.all(acceptedReferences.map(resolvePresetReferenceImage));
+      if (promptActionRef.current !== action) return;
       setReferenceImages((current) => [...current, ...nextImages].slice(0, referenceImageLimit));
       setGenerationError(null);
       setUploadStatus("success");
@@ -1456,28 +1607,31 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const savePrompt = async () => {
-    if (!(await requireSignedIn())) return;
+    const owner = libraryOwner.ownerId;
+    const action = ++promptActionRef.current;
+    if (!(await requireSignedIn()) || promptActionRef.current !== action || !owner || !isLibraryOwner(owner)) return;
 
     const name = draftPrompt.name.trim();
     const prompt = draftPrompt.prompt.trim();
     if (!name || !prompt) return;
 
-    const body = JSON.stringify({
-      name,
-      prompt,
-      thumbnailIcon: normalizePromptIcon(draftPrompt.thumbnailIcon),
-      referenceImages: draftPrompt.referenceImages ?? [],
-    });
-
     setPromptLibraryStatus("saving");
     setPromptLibraryMessage("");
 
     try {
+      const referencesChanged = !draftPrompt.persisted || draftPrompt.referenceImages !== originalPromptReferencesRef.current;
+      const references = referencesChanged ? await preparePromptReferenceInputs(draftPrompt.referenceImages ?? []) : undefined;
+      const body = JSON.stringify({
+        name, prompt, thumbnailIcon: normalizePromptIcon(draftPrompt.thumbnailIcon),
+        ...(draftPrompt.persisted ? { expectedUpdatedAt: draftPrompt.updatedAt } : {}),
+        ...(references !== undefined ? { referenceImages: references } : {}),
+      });
+      if (!isLibraryOwner(owner)) throw new Error("Prompt account changed before saving.");
       const response = await fetch(
         draftPrompt.persisted ? `/api/prompt-templates/${draftPrompt.id}` : "/api/prompt-templates",
         {
           method: draftPrompt.persisted ? "PATCH" : "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "X-Kavero-Owner": owner },
           body,
         },
       );
@@ -1488,7 +1642,13 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       }
 
       if (!response.ok) {
-        throw new Error(response.status === 409 ? "You can save up to 3 prompts for now." : "Unable to save prompt.");
+        const errorPayload = await response.json().catch(() => null) as { error?: string; preparedReferences?: unknown } | null;
+        if (errorPayload?.preparedReferences && referencesChanged && promptActionRef.current === action) {
+          setDraftPrompt((current) => current.referenceImages === draftPrompt.referenceImages
+            ? { ...current, referenceImages: recoverPreparedPromptReferences(current.referenceImages ?? [], errorPayload.preparedReferences) }
+            : current);
+        }
+        throw new Error(errorPayload?.error ?? "Unable to save prompt.");
       }
 
       const payload = (await response.json()) as {
@@ -1498,25 +1658,46 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         throw new Error("Unable to save prompt.");
       }
 
+      invalidateLibrary(owner, "prompts");
+      if (!isLibraryOwner(owner) || promptActionRef.current !== action) return;
+      setPromptListReload(value => value + 1);
       const nextPrompt = promptTemplateToPreset(payload.promptTemplate);
 
       setPromptPresets((current) => {
         const withoutExisting = current.filter((preset) => preset.id !== draftPrompt.id && preset.id !== nextPrompt.id);
         return [nextPrompt, ...withoutExisting];
       });
-      setPromptLibraryStatus("idle");
-      setPromptLibraryMessage("");
-      setDraftPrompt(nextPrompt);
-      setActivePromptId(nextPrompt.id);
-      setPromptDialogMode("preview");
+      if (promptActionRef.current === action) {
+        setPromptLibraryStatus("idle");
+        setPromptLibraryMessage("");
+      }
+      queuePromptReferenceCleanup();
+      if (promptActionRef.current === action && latestPromptDraftRef.current === draftPrompt) {
+        setDraftPrompt(nextPrompt);
+        setActivePromptId(nextPrompt.id);
+        setPromptDialogMode("preview");
+      } else if (promptActionRef.current === action && latestPromptDraftRef.current.id === draftPrompt.id) {
+        // Retain edits made during upload while updating the identity/version
+        // needed for a subsequent save.
+        const referencesUnchanged = latestPromptDraftRef.current.referenceImages === draftPrompt.referenceImages;
+        if (referencesUnchanged) originalPromptReferencesRef.current = nextPrompt.referenceImages;
+        setDraftPrompt((current) => ({
+          ...current, id: nextPrompt.id, persisted: true, updatedAt: nextPrompt.updatedAt,
+          ...(current.referenceImages === draftPrompt.referenceImages ? { referenceImages: nextPrompt.referenceImages } : {}),
+        }));
+      }
     } catch (error) {
-      setPromptLibraryStatus("error");
-      setPromptLibraryMessage(error instanceof Error ? error.message : "Unable to save prompt.");
+      if (promptActionRef.current === action) {
+        setPromptLibraryStatus("error");
+        setPromptLibraryMessage(error instanceof Error ? error.message : "Unable to save prompt.");
+      }
     }
   };
 
   const deletePrompt = async () => {
-    if (!(await requireSignedIn())) return;
+    const owner = libraryOwner.ownerId;
+    const action = ++promptActionRef.current;
+    if (!(await requireSignedIn()) || promptActionRef.current !== action || !owner || !isLibraryOwner(owner)) return;
     if (!draftPrompt.id) return;
 
     setPromptLibraryStatus("saving");
@@ -1525,7 +1706,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     try {
       if (draftPrompt.persisted) {
         const response = await fetch(`/api/prompt-templates/${draftPrompt.id}`, {
-          method: "DELETE",
+          method: "DELETE", headers: { "X-Kavero-Owner": owner },
         });
 
         if (!response.ok) {
@@ -1533,14 +1714,22 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         }
       }
 
+      invalidateLibrary(owner, "prompts");
+      if (!isLibraryOwner(owner) || promptActionRef.current !== action) return;
+      setPromptListReload(value => value + 1);
       setPromptPresets((current) => current.filter((preset) => preset.id !== draftPrompt.id));
-      setPromptLibraryStatus("idle");
-      setPromptLibraryMessage("");
-      setActivePromptId(null);
-      setPromptDialogMode(null);
+      if (promptActionRef.current === action) {
+        setPromptLibraryStatus("idle");
+        setPromptLibraryMessage("");
+        setActivePromptId(null);
+        setPromptDialogMode(null);
+      }
+      queuePromptReferenceCleanup();
     } catch (error) {
-      setPromptLibraryStatus("error");
-      setPromptLibraryMessage(error instanceof Error ? error.message : "Unable to delete prompt.");
+      if (promptActionRef.current === action) {
+        setPromptLibraryStatus("error");
+        setPromptLibraryMessage(error instanceof Error ? error.message : "Unable to delete prompt.");
+      }
     }
   };
 
@@ -1615,7 +1804,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
 
   const addDraftReferenceImages = async (files: File[]) => {
     const currentCount = draftPrompt.referenceImages?.length ?? 0;
-    const remainingSlots = Math.max(0, 14 - currentCount);
+    const remainingSlots = Math.max(0, maxPromptReferenceImages - currentCount);
     if (remainingSlots === 0) return;
 
     try {
@@ -1833,7 +2022,8 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     setPromptBeforeRefineReplacement(null);
   };
 
-  const handleGenerate = async (value: string) => {
+  const generationActionLock = useRef(false);
+  const performGenerate = async (value: string) => {
     if (localSource) { await localRuntime.submit(); return; }
     const prompt = value.trim();
     if (!prompt || isGenerating) return;
@@ -1853,11 +2043,12 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     });
     if (!storageReady) return;
 
-    const runId = `${Date.now()}`;
+    const runId = crypto.randomUUID();
     const model = settings.model as ModelId;
     const submittedReferenceImages = referenceImages;
     const draftRun: GenerationRun = {
       id: runId,
+      ownerId: saveRecovery.owner ?? undefined,
       prompt,
       model,
       modelLabel: activeModelOption.label,
@@ -1883,10 +2074,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     setIsGenerating(true);
 
     try {
-      const response = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const { response, payload } = await submissions.submit({
           prompt,
           modelAlias: selectedImageAlias,
           model,
@@ -1899,10 +2087,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
           schema: "none",
           referenceImages: submittedReferenceImages,
           clientRunId: runId,
-        }),
-      });
-
-      const payload = (await response.json()) as Partial<GenerateApiResponse> & GenerateApiError;
+        }, "generation", draftRun.ownerId ?? null);
 
       if (!response.ok) {
         if (response.status === 409 && (payload.details as { code?: string } | undefined)?.code === "model-selection-stale") {
@@ -1938,6 +2123,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         images: payload.images ?? [],
         text: payload.text ?? "",
         warnings: payload.warnings ?? [],
+        saveRecovery: payload.saveRecovery,
       };
 
       setActiveRun(nextRun);
@@ -1947,6 +2133,14 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const handleGenerate = async (value: string) => {
+    if (generationActionLock.current) return;
+    generationActionLock.current = true;
+    try { await performGenerate(value); }
+    catch (error) { setGenerationError(error instanceof Error ? error.message : "Generation could not start."); }
+    finally { generationActionLock.current = false; }
   };
 
   async function loadDrivePreflight() {
@@ -2071,6 +2265,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     initialVisuals: Record<string, SequenceExecutionVisual>,
     sourceReferences: readonly SequencePlannerReferenceInput[] = sequenceReferences,
   ) => {
+    const sequenceOwner = saveRecovery.owner;
     let record = initialRecord;
     let visuals = { ...initialVisuals };
     if (record.execution.status === "awaiting-approval") {
@@ -2130,10 +2325,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         record = await checkpointSequence(record, { action: "attempt-start", frameId: frame.id, attemptId, replacesOutputId: frame.acceptedOutputId });
         attemptStarted = true;
         setSequenceExecution({ status: "running", record, visuals, message: `Generating frame ${frame.position} of ${plan.frames.length}…` });
-        const response = await fetch("/api/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const { response, payload } = await submissions.submit({
             prompt,
             modelAlias: plan.imageModelAlias,
             model: settings.model,
@@ -2155,17 +2347,22 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
               referenceIds: selectedReferences.filter((selected) => selected.kind === "reference").map((selected) => selected.id),
               sourceOutputIds,
             },
-          }),
-        });
-        const payload = (await response.json().catch(() => null)) as (Partial<GenerateApiResponse> & GenerateApiError) | null;
+          }, "sequence", sequenceOwner);
+
         if (!response.ok) {
-          const retryable = response.status === 429 || response.status === 502 || response.status === 503;
+          const retryable = false; // An HTTP error is not proof that paid work never started.
           throw new SequenceFrameError(payload?.error ?? `Frame ${frame.position} generation failed.`, retryable);
         }
         const image = payload?.images?.[0];
         const generatedImageId = payload?.persistence?.generatedImageIds?.[0];
         if (!image || !generatedImageId || !payload?.persistence?.generationId) {
-          throw new SequenceFrameError("The frame was generated but was not durably saved, so execution stopped.", true);
+          if (image && payload?.saveRecovery) setActiveRun({
+            id: payload.saveRecovery.batchId, prompt, model: payload.model ?? plan.imageModelAlias,
+            modelLabel: payload.modelLabel ?? activeModelOption.label, kind: "image", images: [image], text: payload.text ?? "",
+            referenceImages: [], createdAt: new Date().toISOString(), settings: { ...settings },
+            warnings: payload.warnings ?? [], saveRecovery: payload.saveRecovery,
+          });
+          throw new SequenceFrameError("The generated frame was retained. Save or download it from the results workspace; sequence execution has stopped.", false);
         }
         record = await checkpointSequence(record, {
           action: "attempt-success",
@@ -2192,6 +2389,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
           createdAt: new Date().toISOString(),
           settings: { ...settings },
           warnings: payload.warnings ?? [],
+          saveRecovery: payload.saveRecovery,
         };
         setGenerationHistory((current) => [frameRun, ...current.filter((item) => item.id !== frameRun.id)].slice(0, 10));
         setSequenceExecution({
@@ -2201,7 +2399,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
           message: record.execution.status === "complete" ? "Sequence complete. Every frame was saved independently." : `Saved frame ${frame.position}.`,
         });
       } catch (error) {
-        const failure = error instanceof SequenceFrameError ? error : new SequenceFrameError("Sequence frame generation failed.", true);
+        const failure = error instanceof SequenceFrameError ? error : new SequenceFrameError("Sequence outcome is unconfirmed. Check the original submission; no new paid attempt was started.", false);
         if (!attemptStarted) {
           try {
             record = await checkpointSequence(record, { action: "cancel" });
@@ -2343,11 +2541,11 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const recoverSequence = async () => {
-    if (sequenceExecution.status !== "error" || sequenceExecution.record.execution.status !== "running") return;
+    if (!(sequenceExecution.status === "error" || sequenceExecution.status === "partial")) return;
     const previous = sequenceExecution;
     try {
       let record = previous.record;
-      if (record.attempts.some((attempt) => attempt.status === "running")) {
+      if (record.attempts.some((attempt) => attempt.status === "running" || (attempt.status === "failed" && !attempt.retryable))) {
         record = await checkpointSequence(record, { action: "recover" });
       }
       const visuals = { ...previous.visuals };
@@ -2358,7 +2556,8 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         }
       }
       if (record.execution.status === "partially-complete" || record.execution.status === "failed") {
-        record = await checkpointSequence(record, { action: "resume" });
+        setSequenceExecution({ status: "partial", record, visuals, message: "The previous outcome remains unresolved. Check saved results; no new paid attempt was started." });
+        return;
       }
       if (record.execution.status === "complete") {
         setSequenceExecution({ status: "complete", record, visuals, message: "Recovered the saved sequence." });
@@ -2389,7 +2588,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     setIsComposerRaised(false);
   };
 
-  const editGeneratedImage = async (sourceImage: GeneratedImage, editPrompt: string) => {
+  const performImageEdit = async (sourceImage: GeneratedImage, editPrompt: string) => {
     const sourceRun = activeRun;
     if (!sourceRun) throw new Error("The source generation is no longer available.");
 
@@ -2413,11 +2612,8 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     const storageReady = await ensureGenerateStorageReady({ workspaceStatus: status, loadDrivePreflight, openGateDialog });
     if (!storageReady) throw new Error("Connect supported storage before editing images.");
 
-    const editRunId = `${Date.now()}`;
-    const response = await fetch("/api/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    const editRunId = crypto.randomUUID();
+    const { response, payload } = await submissions.submit({
         prompt: editPrompt,
         modelAlias: runModel.modelAlias,
         model: runModel.legacyModelId,
@@ -2436,9 +2632,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         sourceGenerationId: sourceRun.id,
         sourceImageId: sourceImage.id,
         clientRunId: editRunId,
-      }),
-    });
-    const payload = (await response.json()) as Partial<GenerateApiResponse> & GenerateApiError;
+      }, "edit", sourceRun.ownerId ?? sourceRun.saveRecovery?.ownerId ?? null);
     if (!response.ok) {
       if (response.status === 409 && (payload.details as { code?: string } | undefined)?.code === "model-selection-stale") {
         await modelProvider.refresh();
@@ -2452,6 +2646,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
 
     const nextRun: GenerationRun = {
       id: editRunId,
+      ownerId: sourceRun.ownerId ?? sourceRun.saveRecovery?.ownerId,
       prompt: editPrompt,
       model: payload.model ?? runModel.modelAlias,
       modelLabel: payload.modelLabel ?? runModel.displayLabel,
@@ -2467,6 +2662,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       createdAt: new Date().toISOString(),
       settings: { ...sourceRun.settings, count: "1", model: runModel.legacyModelId },
       warnings: payload.warnings ?? [],
+      saveRecovery: payload.saveRecovery,
       parentRunId: sourceRun.id,
       sourceImageId: sourceImage.id,
       iterationRootId: sourceRun.iterationRootId ?? sourceRun.id,
@@ -2479,6 +2675,12 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     ].slice(0, 10));
     setRequestedFocusedImageId(nextRun.images[0]?.id ?? null);
     setActiveRun(nextRun);
+  };
+
+  const editGeneratedImage = async (image: GeneratedImage, prompt: string) => {
+    if (generationActionLock.current) throw new Error("A generation action is already in progress.");
+    generationActionLock.current = true;
+    try { await performImageEdit(image, prompt); } finally { generationActionLock.current = false; }
   };
 
   const promptRefinerPanel = hasPromptRefinerPanel ? (
@@ -2646,6 +2848,17 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       />
 
       <SiteNav activeLabel="Generate" ariaLabel="Generate navigation" />
+      {!localSource && saveRecovery.drafts.length > 0 && <div className="relative z-20 mx-auto mt-20 max-w-xl px-4">
+        <label className="block text-xs text-white/60">Recover unsaved results
+          <select aria-label="Recover unsaved results" disabled={isGenerating} value={cloudRun?.saveRecovery?.batchId ?? ""} onChange={event => {
+            const draft = saveRecovery.drafts.find(item => item.saveRecovery?.batchId === event.target.value);
+            if (draft) { setActiveRun(draft); setGenerationError(null); }
+          }} className="mt-1 w-full rounded-lg border border-white/10 bg-[#151515] px-3 py-2 text-white">
+            <option value="">Choose retained results ({saveRecovery.drafts.length})</option>
+            {saveRecovery.drafts.map(draft => <option key={draft.saveRecovery!.batchId} value={draft.saveRecovery!.batchId}>{draft.prompt.slice(0, 72)}</option>)}
+          </select>
+        </label>
+      </div>}
 
       <motion.aside
         className="fixed left-0 top-1/2 z-30 hidden h-[min(58svh,560px)] min-h-[360px] w-[224px] flex-col gap-2 p-1.5 text-white min-[920px]:flex xl:w-[248px]"
@@ -2683,8 +2896,11 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
             </div>
           )}
 
+          {promptListError ? <div role="alert" className="px-3 py-2 text-xs text-red-100">
+            {promptListError} <button type="button" className="underline" onClick={() => { if (libraryOwner.ownerId) invalidateLibrary(libraryOwner.ownerId, "prompts"); setPromptListReload((value) => value + 1); }}>Retry list</button>
+          </div> : null}
           <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-1">
-            {promptLibraryStatus === "loading" ? (
+            {promptListLoading ? (
               <PromptLibrarySkeleton />
             ) : filteredPrompts.length > 0 ? (
               filteredPrompts.map((preset) => (
@@ -2699,7 +2915,9 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
                   >
                     <span className="relative grid h-11 w-11 place-items-center overflow-hidden rounded-lg bg-white/[0.055] text-white/68">
                       <PromptThumbnail icon={preset.thumbnailIcon} size="sm" />
-                      {preset.referenceImages?.length ? (
+                      {preset.referencesLoaded === false ? (
+                        <span title="Open to load reference images" className="absolute bottom-0.5 right-0.5 rounded bg-black/74 px-1 text-[9px] font-black text-white">…</span>
+                      ) : preset.referenceImages?.length ? (
                         <span className="absolute bottom-0.5 right-0.5 rounded bg-black/74 px-1 text-[9px] font-black text-white">
                           {preset.referenceImages.length}
                         </span>
@@ -2755,6 +2973,9 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
                 </span>
               </div>
             )}
+            {nextPromptCursor ? <button type="button" disabled={loadingMorePrompts || promptListLoading}
+              className="my-2 w-full rounded-lg border border-white/15 px-3 py-2 text-xs text-white/70 disabled:opacity-50"
+              onClick={() => void loadMorePrompts()}>{loadingMorePrompts ? "Loading..." : "Load more prompts"}</button> : null}
           </div>
         </div>
 
@@ -2765,6 +2986,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
           <input
             className="min-w-0 bg-transparent text-[12px] font-semibold text-white outline-none placeholder:text-white/46"
             placeholder="Search prompts..."
+            maxLength={200}
             value={promptSearch}
             onChange={(event) => setPromptSearch(event.target.value)}
           />
@@ -2982,12 +3204,17 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/58 transition hover:bg-white/[0.08] hover:text-white"
                 type="button"
                 aria-label="Close prompt dialog"
-                onClick={() => setPromptDialogMode(null)}
+                onClick={closePromptDialog}
               >
                 <X size={16} />
               </button>
             </div>
 
+            {promptLibraryMessage && (promptLibraryStatus === "loading" || promptLibraryStatus === "error") ? (
+              <p role={promptLibraryStatus === "error" ? "alert" : "status"} className="px-4 py-2 text-xs text-white/70">
+                {promptLibraryMessage}
+              </p>
+            ) : null}
             {promptDialogMode === "preview" && activePrompt ? (
               <div className="min-h-0 flex-1 overflow-y-auto p-4">
                 <div className="grid gap-4 sm:grid-cols-[160px_minmax(0,1fr)]">
@@ -3190,7 +3417,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
                       Reference Images
                     </span>
                     <span className="text-[10px] font-black text-white/38">
-                      {draftPrompt.referenceImages?.length ?? 0} / 14
+                      {draftPrompt.referenceImages?.length ?? 0} / {maxPromptReferenceImages}
                     </span>
                   </div>
                   <label className="grid min-h-[50px] cursor-pointer grid-cols-[34px_minmax(0,1fr)] items-center gap-2 rounded-xl border border-dashed border-white/[0.13] bg-white/[0.035] px-3 transition hover:border-accent/55 hover:bg-accent/10">
@@ -3278,7 +3505,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
                     <button
                       className="h-10 rounded-xl border border-white/[0.08] bg-white/[0.045] px-4 text-[12px] font-extrabold text-white/68 transition hover:bg-white/[0.08] hover:text-white"
                       type="button"
-                      onClick={() => setPromptDialogMode(null)}
+                      onClick={closePromptDialog}
                     >
                       Cancel
                     </button>
@@ -3307,6 +3534,8 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         className="relative z-10 flex min-h-svh flex-col items-center justify-center px-5 pb-36 pt-24 text-center sm:pb-40 md:px-16"
         aria-label="Generate image prompt"
       >
+        {!localSource && !connectSource && <SubmissionRecoveryPanel records={submissions.records} statuses={submissions.statuses} busy={submissions.busy} error={submissions.error}
+          onCheck={key => void submissions.check(key)} onRecover={key => void submissions.recover(key)} />}
         <AnimatePresence mode="wait">
           {generationActive ? (
             <motion.div
@@ -3323,7 +3552,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
                 loadingPhrase={localSource ? localProgressMessage(localRuntime.job,localRuntime.reconnecting,localRuntime.ready) : loadingPhrase}
                 error={generationError}
                 sourcePrompt={localSource ? localRuntime.requestPrompt : undefined}
-                actionsSlot={localSource ? <LocalWorkspaceActions runtime={localRuntime}/> : undefined}
+                actionsSlot={localSource ? <LocalWorkspaceActions runtime={localRuntime}/> : cloudRun ? <GenerationSaveControls run={cloudRun} ownerId={saveRecovery.owner} onChange={saveRecovery.updateRun} retentionError={saveRecovery.retentionError}/> : undefined}
                 canStartNew={!localSource || !localRuntime.retained || localRuntime.terminal}
                 errorAction={!localSource && localEnabled && availableLocalModels.length>0 && !modelProvider.settings?.selected.imageGenerationModelAlias ? <button type="button" className="mt-4 rounded-xl border border-white/20 px-4 py-3 text-sm text-white hover:bg-white/10" onClick={() => chooseLocalSource()}>Use a local image model</button> : undefined}
                 onStartNewPrompt={startNewPrompt}

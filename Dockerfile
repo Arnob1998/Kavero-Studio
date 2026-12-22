@@ -82,7 +82,7 @@ COPY --from=build --chown=node:node /app/scripts/local-generation/install/qwen-r
 COPY --from=build --chown=node:node /app/scripts/local-generation/notices/qwen-research-v1/ ./scripts/local-generation/notices/qwen-research-v1/
 
 RUN mkdir -p /data/kavero-storage \
-  && chown -R node:node /app /data/kavero-storage
+  && chown node:node /data/kavero-storage
 
 USER node
 

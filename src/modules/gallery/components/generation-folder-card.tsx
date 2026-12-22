@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Calendar, Folder, Sparkles } from "lucide-react";
 import type { GalleryFolder } from "../types";
-import { getGalleryImageContentUrl } from "../utils/gallery-image-content-url";
+import { getGalleryImagePreviewUrl } from "../utils/gallery-image-content-url";
 import { getGalleryImageDisplayStatus } from "../utils/gallery-image-status";
 import { MissingDriveImage } from "./missing-drive-image";
 import { GalleryGenerationActions } from "./gallery-generation-actions";
@@ -20,7 +20,9 @@ export function GenerationFolderCard({ folder }: { folder: GalleryFolder }) {
         {coverStatus.canPreview ? (
           <img
             className="max-h-full w-full object-contain opacity-86 transition duration-300 group-hover:scale-[1.015] group-hover:opacity-100"
-            src={getGalleryImageContentUrl(folder.coverImage.id)}
+            src={getGalleryImagePreviewUrl(folder.coverImage.id)}
+            loading="lazy"
+            decoding="async"
             alt=""
           />
         ) : (

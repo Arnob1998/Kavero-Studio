@@ -6,6 +6,8 @@ import { getCanvasAssetDisplayStatus } from "@/modules/assets/canvas-asset-statu
 export function AssetsPanel({
   assets,
   assetsLoading,
+  hasMore = false,
+  loadMore,
   uploading,
   uploadProgress,
   uploadLabel,
@@ -17,6 +19,8 @@ export function AssetsPanel({
 }: {
   assets: CanvasAsset[];
   assetsLoading: boolean;
+  hasMore?: boolean;
+  loadMore?: () => Promise<void>;
   uploading: boolean;
   uploadProgress: number;
   uploadLabel: string;
@@ -67,7 +71,7 @@ export function AssetsPanel({
       <div>
         <div className="mb-2 flex items-center justify-between">
           <span className="text-[11px] font-semibold text-white/38">Assets</span>
-          <span className="text-[10px] font-semibold text-white/28">{assets.length}</span>
+          <span className="text-[10px] font-semibold text-white/28">{assets.length}{hasMore ? "+" : ""}</span>
         </div>
         {assetsLoading && assets.length === 0 ? (
           <div className="grid min-h-[140px] place-items-center rounded-xl border border-white/[0.08] bg-white/[0.035] text-[11px] font-semibold text-white/38">
@@ -121,6 +125,8 @@ export function AssetsPanel({
                         src={asset.public_url}
                         alt=""
                         draggable={false}
+                        loading="lazy"
+                        decoding="async"
                       />
                     )}
                   </span>
@@ -132,6 +138,9 @@ export function AssetsPanel({
             })}
           </div>
         )}
+        {hasMore && loadMore ? <button type="button" disabled={assetsLoading}
+          className="mt-3 w-full rounded-lg border border-white/15 px-3 py-2 text-xs text-white/70 disabled:opacity-50"
+          onClick={() => void loadMore()}>{assetsLoading ? "Loading..." : "Load more assets"}</button> : null}
       </div>
     </div>
   );

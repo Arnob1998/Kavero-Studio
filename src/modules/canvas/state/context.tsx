@@ -1,6 +1,6 @@
 import { createContext } from "react";
 import { useContext } from "react";
-import type { Design, Template, Page } from "@/modules/canvas/types/editor-types";
+import type { Design, DesignSummary, Template, Page } from "@/modules/canvas/types/editor-types";
 import type * as fabric from "fabric";
 import type { CanvasSceneSnapshot } from "@/modules/canvas/state/scene-snapshot";
 import type { SceneRelationMap } from "@/modules/canvas/state/relation-map";
@@ -206,7 +206,7 @@ export interface EditorContextValue {
   navigate: (to: string) => void;
 
   // Designs
-  designs: Design[];
+  designs: DesignSummary[];
   activeDesign: Design | null;
   createDesign: () => Promise<string | undefined>;
   createFromTemplate: (template: Template) => Promise<string | undefined>;

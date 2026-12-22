@@ -1,3 +1,4 @@
+import { assertStorageOwner } from "../storage-owner";
 import {
   defaultManagedStorageBackendId,
   isManagedStorageBackendId,
@@ -54,17 +55,28 @@ export type StorageObjectDispatchDependencies = {
 export async function readStorageObject(input: {
   userId: string;
   ref: StoredObjectRef;
+  maxBytes?: number;
+  signal?: AbortSignal;
   dependencies?: StorageObjectDispatchDependencies;
 }): Promise<StorageObjectReadDispatchResult> {
   const backendResult = resolveBackendForRef(input.ref, input.dependencies);
   if (!backendResult.ok) return backendResult;
 
   try {
+    assertStorageOwner(input.userId, input.ref);
+    const configured = process.env.KAVERO_MANAGED_READ_MAX_BYTES?.trim();
+    const limit = configured ? Number(configured) : undefined;
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+      throw new Error("Invalid managed storage read limit.");
+    }
+    const maxBytes = limit === undefined ? input.maxBytes : Math.min(limit, input.maxBytes ?? limit);
     return {
       ok: true,
       object: await backendResult.backend.readObject({
         userId: input.userId,
         ref: input.ref,
+        ...(maxBytes !== undefined ? { maxBytes } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
       }),
     };
   } catch (error) {
@@ -80,6 +92,8 @@ export async function deleteStorageObjects(input: {
   let deleted = 0;
   const unsupportedRefs: StoredObjectRef[] = [];
 
+  try { for (const ref of input.refs) assertStorageOwner(input.userId, ref); }
+  catch (error) { return { ok: false, reason: "provider-error", error, deleted, unsupportedRefs }; }
   for (const ref of input.refs) {
     const backendResult = resolveBackendForRef(ref, input.dependencies);
     if (!backendResult.ok) {

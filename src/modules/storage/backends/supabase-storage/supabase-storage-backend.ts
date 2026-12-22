@@ -1,3 +1,4 @@
+import { StorageReadLimitError, readBoundedStorageData } from "@/modules/storage/bounded-read";
 import type { ManagedStorageBackend } from "@/modules/storage/managed/kavero-managed-storage";
 import {
   StorageError,
@@ -28,7 +29,9 @@ export type SupabaseStorageBucketClient = {
     data: unknown,
     options: { contentType: string; upsert: false },
   ): Promise<{ data: unknown | null; error: SupabaseStorageErrorLike | null }>;
-  download(path: string): Promise<{ data: Blob | ArrayBuffer | Uint8Array | null; error: SupabaseStorageErrorLike | null }>;
+  download(path: string, options?: object, fetchOptions?: { signal?: AbortSignal }): PromiseLike<{ data: Blob | ArrayBuffer | Uint8Array | null; error: SupabaseStorageErrorLike | null }> & {
+    asStream?: () => PromiseLike<{ data: ReadableStream<Uint8Array> | null; error: SupabaseStorageErrorLike | null }>;
+  };
   remove(paths: string[]): Promise<{ data: unknown | null; error: SupabaseStorageErrorLike | null }>;
 };
 
@@ -45,6 +48,7 @@ export const defaultSupabaseStorageBuckets = {
   "canvas-asset": "kavero-canvas-assets",
   "canvas-export": "kavero-canvas-assets",
   "imported-file": "kavero-canvas-assets",
+  "prompt-reference": "kavero-prompt-references",
 } as const satisfies Record<StoragePurpose, string>;
 
 const backendProviderId = "supabase-storage";
@@ -200,9 +204,17 @@ export function createSupabaseStorageBackend({
       };
     },
 
-    async readObject({ ref }) {
+    async readObject({ ref, maxBytes, signal }) {
       const { bucket, path } = validateRef(ref);
-      const result = await client.storage.from(bucket).download(path);
+      const download = maxBytes === undefined && !signal ? client.storage.from(bucket).download(path) : client.storage.from(bucket).download(path, {}, signal ? { signal } : undefined);
+      if (maxBytes !== undefined) {
+        if (!download.asStream) throw new StorageReadLimitError(503);
+        const stream = await download.asStream();
+        if (stream.error || !stream.data) throw storageErrorFromProvider("Unable to read bounded storage source.", stream.error, isMissingError(stream.error) ? "missing" : "provider_error");
+        const data = await readBoundedStorageData(stream.data, maxBytes, signal);
+        return { data, sizeBytes: data.byteLength, mimeType: getRefContentType(ref) ?? "application/octet-stream" };
+      }
+      const result = await download;
 
       if (result.error || !result.data) {
         throw storageErrorFromProvider(

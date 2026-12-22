@@ -78,7 +78,7 @@ describe("canvas design/page route access", () => {
 
     const listResponse = await listDesigns();
     expect(listResponse.status).toBe(200);
-    await expect(listResponse.json()).resolves.toMatchObject([{ id: "design-1", name: "Launch Poster" }]);
+    await expect(listResponse.json()).resolves.toMatchObject({ designs: [{ id: "design-1", name: "Launch Poster" }], nextCursor: null });
 
     const createDesignResponse = await createDesign(jsonRequest({ name: "New Design", canvas_json: "{}" }));
     expect(createDesignResponse.status).toBe(200);
@@ -95,7 +95,7 @@ describe("canvas design/page route access", () => {
     });
 
     const updateDesignResponse = await updateDesign(
-      jsonRequest({ name: "Renamed Design" }, "PUT"),
+      jsonRequest({ name: "Renamed Design", expected_updated_at: designRow.updated_at }, "PUT"),
       designContext(),
     );
     expect(updateDesignResponse.status).toBe(200);
@@ -116,7 +116,7 @@ describe("canvas design/page route access", () => {
     await expect(createPageResponse.json()).resolves.toMatchObject({ id: "page-created", title: "New Page" });
 
     const updatePageResponse = await updatePage(
-      jsonRequest({ title: "Renamed Page" }, "PUT"),
+      jsonRequest({ title: "Renamed Page", expected_updated_at: pageRow.updated_at }, "PUT"),
       pageContext(),
     );
     expect(updatePageResponse.status).toBe(200);
@@ -140,6 +140,79 @@ describe("canvas design/page route access", () => {
     expect(admin.__mocks.from).toHaveBeenCalledWith("canvas_pages");
   });
 
+  it("rejects stale page and design writes and requires a baseline from older clients", async () => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
+    const admin = createCanvasAdmin({ plan: "free", driveStatus: null });
+    mocks.createAdminClient.mockReturnValue(admin);
+    const stale = "2025-01-01T00:00:00.000Z";
+    expect((await updatePage(jsonRequest({ canvas_json: "{}", expected_updated_at: stale }, "PUT"), pageContext())).status).toBe(409);
+    expect((await updateDesign(jsonRequest({ canvas_json: "{}", expected_updated_at: stale }, "PUT"), designContext())).status).toBe(409);
+    expect((await updatePage(jsonRequest({ canvas_json: "{}" }, "PUT"), pageContext())).status).toBe(428);
+    expect((await updateDesign(jsonRequest({ canvas_json: "{}" }, "PUT"), designContext())).status).toBe(428);
+  });
+
+  it("selects and returns only receipt fields when requested", async () => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
+    const admin = createCanvasAdmin({ plan: "free", driveStatus: null });
+    mocks.createAdminClient.mockReturnValue(admin);
+    const payload = { canvas_json: "{}", expected_updated_at: pageRow.updated_at, return_receipt: true };
+    const page = await updatePage(jsonRequest(payload, "PUT"), pageContext());
+    expect(await page.json()).toEqual({ id: pageRow.id, updated_at: pageRow.updated_at });
+    const design = await updateDesign(jsonRequest(payload, "PUT"), designContext());
+    expect(await design.json()).toEqual({ id: designRow.id, updated_at: designRow.updated_at });
+    const queries = admin.__mocks.from.mock.results.map((result) => result.value)
+      .filter((query) => query.update.mock.calls.length > 0);
+    expect(queries).toHaveLength(2);
+    for (const query of queries) {
+      expect(query.select).toHaveBeenCalledWith("id, updated_at");
+      expect(query.update).toHaveBeenCalledWith({ canvas_json: "{}" });
+    }
+  });
+
+  it("updates activity without sending canvas content", async () => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
+    const admin = createCanvasAdmin({ plan: "free", driveStatus: null });
+    mocks.createAdminClient.mockReturnValue(admin);
+    const response = await updateDesign(jsonRequest({
+      touch: true, return_receipt: true, expected_updated_at: designRow.updated_at,
+    }, "PUT"), designContext());
+    expect(response.status).toBe(200);
+    const query = admin.__mocks.from.mock.results.map((result) => result.value)
+      .find((candidate) => candidate.update.mock.calls.length > 0);
+    expect(query.update).toHaveBeenCalledWith({ updated_at: expect.any(String) });
+    expect(await response.json()).toEqual({ id: designRow.id, updated_at: expect.any(String) });
+  });
+
+  it("rejects requests belonging to a different signed-in owner", async () => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
+    const request = new Request("http://localhost/api/pages/page-1", {
+      method: "PUT", headers: { "Content-Type": "application/json", "X-Kavero-Owner": "other" },
+      body: JSON.stringify({ canvas_json: "{}", expected_updated_at: pageRow.updated_at }),
+    });
+    expect((await updatePage(request, pageContext())).status).toBe(401);
+    expect(mocks.createAdminClient).not.toHaveBeenCalled();
+  });
+
+  it("uses a transaction for deletion and returns the last-page rejection", async () => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
+    const admin = createCanvasAdmin({ plan: "free", driveStatus: null });
+    admin.__mocks.rpc.mockResolvedValueOnce({ data: { error: "last-page" }, error: null });
+    mocks.createAdminClient.mockReturnValue(admin);
+    const response = await deletePage(new Request("http://localhost/api/pages/page-1", { method: "DELETE" }), pageContext());
+    expect(response.status).toBe(400);
+    expect(admin.__mocks.rpc).toHaveBeenCalledWith("mutate_canvas_pages", expect.objectContaining({
+      p_user_id: user.id, p_page_id: "page-1", p_action: "delete",
+    }));
+  });
+
+  it("fails without falling back to nontransactional writes when the migration is missing", async () => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
+    const admin = createCanvasAdmin({ plan: "free", driveStatus: null });
+    admin.__mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "PGRST202" } });
+    mocks.createAdminClient.mockReturnValue(admin);
+    expect((await createPage(jsonRequest({}), designContext())).status).toBe(503);
+  });
+
   it("allows Cloud/default users with connected Drive regardless of stored plan", async () => {
     const admin = createCanvasAdmin({ plan: "free", driveStatus: "active" });
     mocks.createAdminClient.mockReturnValue(admin);
@@ -147,7 +220,7 @@ describe("canvas design/page route access", () => {
     const response = await listDesigns();
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject([{ id: "design-1" }]);
+    await expect(response.json()).resolves.toMatchObject({ designs: [{ id: "design-1" }], nextCursor: null });
   });
 
   it("keeps Cloud/default users without Google Drive blocked by the Drive gate", async () => {
@@ -198,7 +271,12 @@ function pageContext(pageId = "page-1") {
 
 function createCanvasAdmin({ plan, driveStatus }: { plan: Plan; driveStatus: DriveStatus }) {
   const from = vi.fn((table: string) => createTableQuery(table, { plan, driveStatus }));
-  const rpc = vi.fn(async () => ({ error: null }));
+  const rpc = vi.fn(async (_name: string, args: Record<string, unknown>): Promise<any> => ({
+    error: null,
+    data: args.p_action === "delete" ? { ok: true } :
+      args.p_action === "duplicate" ? { ...pageRow, id: "page-copy", title: "Page 1 (copy)" } :
+        { ...pageRow, id: "page-created", ...(args.p_payload as object) },
+  }));
 
   return {
     from,
@@ -222,6 +300,8 @@ function createTableQuery(table: string, options: { plan: Plan; driveStatus: Dri
     select: ReturnType<typeof vi.fn>;
     eq: ReturnType<typeof vi.fn>;
     order: ReturnType<typeof vi.fn>;
+    limit: ReturnType<typeof vi.fn>;
+    or: ReturnType<typeof vi.fn>;
     maybeSingle: ReturnType<typeof vi.fn>;
     single: ReturnType<typeof vi.fn>;
     insert: ReturnType<typeof vi.fn>;
@@ -237,7 +317,9 @@ function createTableQuery(table: string, options: { plan: Plan; driveStatus: Dri
       filters.set(column, value);
       return query;
     }),
-    order: vi.fn(async () => listResult(table)),
+    order: vi.fn(() => query),
+    limit: vi.fn(() => query),
+    or: vi.fn(() => query),
     maybeSingle: vi.fn(async () => maybeSingleResult(table, filters, state)),
     single: vi.fn(async () => singleResult(table, state)),
     insert: vi.fn((payload: Record<string, unknown>) => {
@@ -259,7 +341,7 @@ function createTableQuery(table: string, options: { plan: Plan; driveStatus: Dri
         resolve(countResult(table));
         return;
       }
-      resolve({ error: null });
+      resolve(listResult(table));
     },
   };
 
@@ -290,6 +372,7 @@ function maybeSingleResult(
 ) {
   if (table === "canvas_designs") {
     if (state.operation === "update") {
+      if (filters.get("updated_at") !== designRow.updated_at) return { data: null, error: null };
       return { data: { ...designRow, ...state.payload }, error: null };
     }
     return { data: filters.get("id") === "missing" ? null : designRow, error: null };
@@ -297,6 +380,7 @@ function maybeSingleResult(
 
   if (table === "canvas_pages") {
     if (state.operation === "update") {
+      if (filters.get("updated_at") !== pageRow.updated_at) return { data: null, error: null };
       return { data: { ...pageRow, ...state.payload }, error: null };
     }
     return { data: filters.get("id") === "missing" ? null : pageRow, error: null };

@@ -29,6 +29,7 @@ import type {
   PendingAssistantToolCall,
 } from "@/modules/editor-panels/types";
 import { AutoSegmentPanel } from "@/modules/editor-panels/panels/auto-segment-panel";
+import { useCanvasAssets } from "@/modules/assets/use-canvas-assets";
 import { AssetsPanel } from "@/modules/editor-panels/panels/assets-panel";
 import { CopilotPanel } from "@/modules/editor-panels/panels/copilot-panel";
 import {
@@ -180,8 +181,8 @@ export function LeftSidebar() {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadLabel, setUploadLabel] = useState("");
-  const [assets, setAssets] = useState<CanvasAsset[]>([]);
-  const [assetsLoading, setAssetsLoading] = useState(false);
+  const assetLibrary = useCanvasAssets({ enabled: activeSection === "images", onError: showError });
+  const { assets, loading: assetsLoading, refresh: loadAssets, prepend: prependAsset } = assetLibrary;
   const [autoSegmentSource, setAutoSegmentSource] = useState<AutoSegmentSource | null>(null);
   const [autoSegmentStatus, setAutoSegmentStatus] = useState<AutoSegmentStatus>("idle");
   const [autoSegmentGroups, setAutoSegmentGroups] = useState<AutoSegmentGroup[]>([]);
@@ -275,24 +276,6 @@ export function LeftSidebar() {
     setActiveSection((prev) => (prev === key ? null : key));
   };
 
-  const loadAssets = useCallback(async () => {
-    setAssetsLoading(true);
-    try {
-      const resp = await fetch("/api/canvas/assets", { cache: "no-store" });
-      const data = (await resp.json().catch(() => ({}))) as CanvasAssetsResponse;
-      if (!resp.ok) throw new Error(data.error ?? "Unable to load uploads.");
-      setAssets(data.assets ?? []);
-    } catch (e) {
-      showError(e instanceof Error ? e.message : "Unable to load uploads.");
-    } finally {
-      setAssetsLoading(false);
-    }
-  }, [showError]);
-
-  useEffect(() => {
-    if (activeSection === "images") void loadAssets();
-  }, [activeSection, loadAssets]);
-
   useEffect(() => {
     if (activeSection !== "autoSegment") return;
     if (selectedImageSource && !autoSegmentAddingAll && autoSegmentGroups.length === 0) {
@@ -302,17 +285,6 @@ export function LeftSidebar() {
     }
     if (!autoSegmentSource) setAutoSegmentGroups([]);
   }, [activeSection, autoSegmentAddingAll, autoSegmentGroups.length, autoSegmentSource, selectedImageSource, selectedObject]);
-
-  useEffect(() => {
-    const handleAssetUploaded = (event: Event) => {
-      const asset = (event as CustomEvent<CanvasAsset>).detail;
-      if (!asset?.id) return;
-      setAssets((current) => [asset, ...current.filter((item) => item.id !== asset.id)]);
-    };
-
-    window.addEventListener("kavero:canvas-asset-uploaded", handleAssetUploaded);
-    return () => window.removeEventListener("kavero:canvas-asset-uploaded", handleAssetUploaded);
-  }, []);
 
   const handleImageUpload = useCallback(
     async (files: FileList | null) => {
@@ -324,7 +296,7 @@ export function LeftSidebar() {
         for (const [index, file] of uploadFiles.entries()) {
           setUploadLabel(uploadFiles.length > 1 ? `Uploading ${index + 1}/${uploadFiles.length}` : "Uploading");
           const asset = await uploadCanvasAsset(file, setUploadProgress);
-          setAssets((current) => [asset, ...current.filter((item) => item.id !== asset.id)]);
+          prependAsset(asset);
           addImage(asset.public_url);
         }
       } catch (e) {
@@ -336,7 +308,7 @@ export function LeftSidebar() {
         setUploadLabel("");
       }
     },
-    [addImage, showError]
+    [addImage, showError, prependAsset]
   );
 
   const handleAutoSegmentUpload = useCallback(
@@ -352,7 +324,7 @@ export function LeftSidebar() {
       setAutoSegmentUploadProgress(0);
       try {
         const asset = await uploadCanvasAsset(file, setAutoSegmentUploadProgress);
-        setAssets((current) => [asset, ...current.filter((item) => item.id !== asset.id)]);
+        prependAsset(asset);
         window.dispatchEvent(new CustomEvent("kavero:canvas-asset-uploaded", { detail: asset }));
         setAutoSegmentSource({ assetId: asset.id, assetUrl: asset.public_url, name: asset.original_name });
         setAutoSegmentSourcePlacement(null);
@@ -365,7 +337,7 @@ export function LeftSidebar() {
         setAutoSegmentUploadProgress(0);
       }
     },
-    [showError],
+    [showError, prependAsset],
   );
 
   const runAutoSegment = useCallback(async () => {
@@ -447,7 +419,7 @@ export function LeftSidebar() {
       try {
         const file = await dataUrlToFile(segment.dataUrl, `segment-${segment.category}-${segment.id}.png`);
         const asset = await uploadCanvasAsset(file);
-        setAssets((current) => [asset, ...current.filter((item) => item.id !== asset.id)]);
+        prependAsset(asset);
         window.dispatchEvent(new CustomEvent("kavero:canvas-asset-uploaded", { detail: asset }));
         addImage(asset.public_url);
       } catch (error) {
@@ -466,7 +438,7 @@ export function LeftSidebar() {
       for (const segment of segments) {
         const file = await dataUrlToFile(segment.dataUrl, `segment-${segment.category}-${segment.id}.png`);
         const asset = await uploadCanvasAsset(file);
-        setAssets((current) => [asset, ...current.filter((item) => item.id !== asset.id)]);
+        prependAsset(asset);
         window.dispatchEvent(new CustomEvent("kavero:canvas-asset-uploaded", { detail: asset }));
 
         const target = placement && segment.crop ? placementFromCrop(segment.crop, placement) : null;
@@ -608,7 +580,7 @@ export function LeftSidebar() {
       try {
         const file = await dataUrlToFile(image.dataUrl, `generated-${image.variant}.${image.mimeType === "image/jpeg" ? "jpg" : image.mimeType.split("/")[1]}`);
         const asset = await uploadCanvasAsset(file);
-        setAssets((current) => [asset, ...current.filter((item) => item.id !== asset.id)]);
+        prependAsset(asset);
         window.dispatchEvent(new CustomEvent("kavero:canvas-asset-uploaded", { detail: asset }));
         addImage(asset.public_url, position);
         return asset;
@@ -993,6 +965,8 @@ export function LeftSidebar() {
                   <AssetsPanel
                     assets={assets}
                     assetsLoading={assetsLoading}
+                    hasMore={assetLibrary.hasMore}
+                    loadMore={assetLibrary.loadMore}
                     uploading={uploading}
                     uploadProgress={uploadProgress}
                     uploadLabel={uploadLabel}

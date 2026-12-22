@@ -1,3 +1,4 @@
+import { fetchGoogleDrive, googleDriveResponseError, googleDriveFailure, isGoogleDriveReconnectError as needsDriveReconnect } from "@/lib/google-drive-errors";
 import { NextResponse } from "next/server";
 import {
   deleteGoogleDriveFile,
@@ -112,18 +113,25 @@ export async function GET(_request: Request, { params }: CanvasAssetRouteContext
   let accessToken: string | null;
   try {
     accessToken = await getGoogleDriveAccessTokenForUser(user.id);
-  } catch {
-    return jsonError("Google Drive needs to be reconnected.", 409);
+  } catch (error) {
+    const failure = googleDriveFailure(error, "Unable to refresh Google Drive access. Try again shortly.");
+    return jsonError(failure.message, failure.status);
   }
 
   if (!accessToken) return jsonError("Google Drive is not connected.", 409);
 
-  const driveResponse = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?alt=media`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    },
-  );
+  let driveResponse: Response;
+  try {
+    driveResponse = await fetchGoogleDrive(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?alt=media`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      },
+    );
+  } catch (error) {
+    const failure = googleDriveFailure(error, "Unable to load Google Drive content. Try again shortly.");
+    return jsonError(failure.message, failure.status);
+  }
 
   if (!driveResponse.ok || !driveResponse.body) {
     if (driveResponse.status === 404) {
@@ -136,12 +144,10 @@ export async function GET(_request: Request, { params }: CanvasAssetRouteContext
       return jsonError("Asset is missing in Google Drive.", 404);
     }
 
-    if (driveResponse.status === 401 || driveResponse.status === 403) {
-      await markGoogleDriveReconnectRequired(user.id);
-      return jsonError("Google Drive needs to be reconnected.", 409);
-    }
-
-    return jsonError("Unable to stream Drive asset.", 502);
+    const driveError = await googleDriveResponseError(driveResponse, "Unable to stream Drive asset.");
+    if (needsDriveReconnect(driveError)) await markGoogleDriveReconnectRequired(user.id);
+    const failure = googleDriveFailure(driveError, "Unable to stream Drive asset.");
+    return jsonError(failure.message, failure.status);
   }
 
   return new Response(driveResponse.body, {
@@ -190,8 +196,9 @@ export async function DELETE(_request: Request, { params }: CanvasAssetRouteCont
     let accessToken: string | null;
     try {
       accessToken = await getGoogleDriveAccessTokenForUser(user.id);
-    } catch {
-      return jsonError("Google Drive needs to be reconnected before deleting this asset.", 409);
+    } catch (error) {
+      const failure = googleDriveFailure(error, "Unable to refresh Google Drive access. Try again shortly.");
+      return jsonError(failure.message, failure.status);
     }
 
     if (!accessToken) return jsonError("Google Drive is not connected.", 409);
@@ -204,7 +211,8 @@ export async function DELETE(_request: Request, { params }: CanvasAssetRouteCont
         return jsonError("Google Drive needs to be reconnected before deleting this asset.", 409);
       }
 
-      return jsonError("Unable to delete asset from Google Drive.", 502);
+      const failure = googleDriveFailure(deleteError, "Unable to delete asset from Google Drive.");
+      return jsonError(failure.message, failure.status);
     }
   }
 

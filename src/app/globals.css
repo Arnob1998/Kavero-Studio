@@ -1,4 +1,10 @@
 @import "tailwindcss";
+@import "../styles/theme.css";
+@import "../styles/typography.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant rtl (&:dir(rtl));
+@custom-variant ltr (&:dir(ltr));
 
 @font-face {
   font-family: "Inter Variable";
@@ -48,6 +54,17 @@
   --kavero-radius-control: 8px;
   --kavero-radius-panel: 16px;
   --kavero-radius-popup: 12px;
+}
+
+:root, :root.dark {
+  --color-text-primary: var(--kavero-text-primary);
+  --color-text-secondary: var(--kavero-text-secondary);
+}
+
+.auth-ui, .storage-ui {
+  --gradient-button-primary-default: linear-gradient(180deg, var(--color-accent-600), var(--color-accent-700));
+  --gradient-button-primary-hover: linear-gradient(180deg, var(--color-accent-600), var(--color-accent-600));
+  --gradient-button-primary-active: linear-gradient(180deg, var(--color-accent-700), var(--color-accent-800));
 }
 
 html,

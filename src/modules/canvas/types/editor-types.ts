@@ -1,13 +1,16 @@
-export interface Design {
+export interface DesignSummary {
   id: string;
   name: string;
-  canvas_json: string;
   width: number;
   height: number;
   thumbnail_url: string | null;
-  metadata?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+}
+
+export interface Design extends DesignSummary {
+  canvas_json: string;
+  metadata?: Record<string, unknown>;
 }
 
 export interface Page {

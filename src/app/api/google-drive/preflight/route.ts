@@ -1,3 +1,4 @@
+import { GoogleDriveApiError, googleDriveFailure, isGoogleDriveReconnectError } from "@/lib/google-drive-errors";
 import { NextResponse } from "next/server";
 import { getGoogleDriveAccessTokenForUser } from "@/lib/google-drive";
 import { createClient } from "@/lib/supabase/server";
@@ -50,15 +51,18 @@ export async function GET() {
   }
 
   try {
-    await getGoogleDriveAccessTokenForUser(user.id);
-  } catch {
+    const token = await getGoogleDriveAccessTokenForUser(user.id);
+    if (!token) throw new GoogleDriveApiError("Missing Drive token", 401);
+  } catch (error) {
+    const reconnectRequired = isGoogleDriveReconnectError(error);
     return NextResponse.json({
       canSave: false,
       connected: true,
-      reconnectRequired: true,
+      reconnectRequired,
       usage: { used },
-      warning:
-        "Google Drive needs to be reconnected. This generation will not be saved to Gallery unless Drive is reconnected first.",
+      warning: reconnectRequired
+        ? "Google Drive needs to be reconnected. This generation will not be saved to Gallery unless Drive is reconnected first."
+        : `${googleDriveFailure(error, "Unable to refresh Google Drive access. Try again shortly.").message} Download any unsaved images you want to keep.`,
     });
   }
 

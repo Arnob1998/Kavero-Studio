@@ -1,3 +1,4 @@
+import { getGoogleDriveAccountId } from "@/lib/google-drive-account";
 import {
   createGoogleDriveFolder,
   deleteGoogleDriveFile,
@@ -67,6 +68,7 @@ export type UploadedGoogleDriveGeneratedImage = {
 export type DeleteGoogleDriveGeneratedImageFilesResult =
   | { success: true; deleted: boolean }
   | { success: false; reason: "missing-token" }
+  | { success: false; reason: "account-mismatch" }
   | { success: false; reason: "delete-failed"; failures: PromiseRejectedResult[] };
 
 export async function prepareGoogleDriveGeneratedImageStorage(
@@ -120,39 +122,52 @@ export async function uploadGoogleDriveGeneratedImageWithMetadata({
   });
   const resolvedImageFileName = imageFile.name ?? imageFileName;
 
-  const metadataFile = await uploadToGeneratedImagesFolder(storage, {
-    name: `${fileBase}.json`,
-    mimeType: "application/json",
-    data: JSON.stringify(
-      {
-        prompt: metadata.prompt,
-        model: metadata.model,
-        modelLabel: metadata.modelLabel,
-        settings: metadata.settings,
-        variant: metadata.variant,
-        mimeType: parsed.mimeType,
-        generatedText: metadata.generatedText,
-        referenceImages: metadata.referenceImages,
-        imageDriveFileId: imageFile.id,
-        createdAt: metadata.createdAt,
-      },
-      null,
-      2,
-    ),
-  });
+  const imageFolderId = imageFile.folderId;
+  let metadataFile: Awaited<ReturnType<typeof uploadToGeneratedImagesFolder>>;
+  try {
+    metadataFile = await uploadToGeneratedImagesFolder(storage, {
+      name: `${fileBase}.json`,
+      mimeType: "application/json",
+      data: JSON.stringify(
+        {
+          prompt: metadata.prompt,
+          model: metadata.model,
+          modelLabel: metadata.modelLabel,
+          settings: metadata.settings,
+          variant: metadata.variant,
+          mimeType: parsed.mimeType,
+          generatedText: metadata.generatedText,
+          referenceImages: metadata.referenceImages,
+          imageDriveFileId: imageFile.id,
+          createdAt: metadata.createdAt,
+        },
+        null,
+        2,
+      ),
+    });
+  } catch (error) {
+    // No history write has started. Only this operation's confirmed image ID is
+    // safe to remove; an unacknowledged sidecar is left for later reconciliation.
+    if (imageFile.id) {
+      await deleteGoogleDriveFile(storage.accessToken, imageFile.id).catch(cleanupError => {
+        console.error("Unable to clean up generated Drive image after sidecar failure", { fileId: imageFile.id, cleanupError });
+      });
+    }
+    throw error;
+  }
 
   const imageRef = createGoogleDriveStoredObjectRef({
     purpose: "generated-image",
     objectKey: imageFile.id!,
     externalUrl: imageFile.webViewLink ?? null,
-    folderId: storage.folderId,
+    folderId: imageFolderId,
     name: resolvedImageFileName,
   });
   const metadataRef = createGoogleDriveStoredObjectRef({
     purpose: "generated-metadata",
     objectKey: metadataFile.id!,
     externalUrl: metadataFile.webViewLink ?? null,
-    folderId: storage.folderId,
+    folderId: metadataFile.folderId,
     name: metadataFile.name ?? `${fileBase}.json`,
   });
 
@@ -180,12 +195,19 @@ export async function uploadGoogleDriveGeneratedImageWithMetadata({
 export async function deleteGoogleDriveGeneratedImageFiles(input: {
   userId: string;
   fileIds: string[];
+  driveAccountIds?: string[];
 }): Promise<DeleteGoogleDriveGeneratedImageFilesResult> {
   const accessToken = await getGoogleDriveAccessTokenForUser(input.userId);
   if (!accessToken) {
     return { success: false, reason: "missing-token" };
   }
 
+  if (input.driveAccountIds?.length) {
+    try {
+      const actual = await getGoogleDriveAccountId(accessToken);
+      if (input.driveAccountIds.some(expected => expected !== actual)) return { success: false, reason: "account-mismatch" };
+    } catch (error) { return { success: false, reason: "delete-failed", failures: [{ status: "rejected", reason: error }] }; }
+  }
   const deleteResults = await Promise.allSettled(
     input.fileIds.map((fileId) => deleteGoogleDriveFile(accessToken, fileId)),
   );
@@ -208,8 +230,10 @@ async function uploadToGeneratedImagesFolder(
     data: Buffer | string;
   },
 ) {
+  const originalFolderId = storage.folderId;
   try {
-    return await uploadGoogleDriveFile(storage.accessToken, { ...input, folderId: storage.folderId });
+    const file = await uploadGoogleDriveFile(storage.accessToken, { ...input, folderId: originalFolderId });
+    return { ...file, folderId: originalFolderId };
   } catch (error) {
     if (!isGoogleDriveMissingError(error)) {
       throw error;
@@ -217,10 +241,12 @@ async function uploadToGeneratedImagesFolder(
 
     await markGoogleDriveFolderMissing(storage.userId);
     const replacementFolder = await createGoogleDriveFolder(storage.accessToken);
-    storage.folderId = replacementFolder.id!;
-    await updateGoogleDriveFolder(storage.userId, storage.folderId);
+    const folderId = replacementFolder.id!;
+    storage.folderId = folderId;
+    await updateGoogleDriveFolder(storage.userId, folderId);
 
-    return uploadGoogleDriveFile(storage.accessToken, { ...input, folderId: storage.folderId });
+    const file = await uploadGoogleDriveFile(storage.accessToken, { ...input, folderId });
+    return { ...file, folderId };
   }
 }
 

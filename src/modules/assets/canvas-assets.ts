@@ -1,6 +1,7 @@
 import type { StorageObjectStatus, StorageProviderKind, StoredObjectRef } from "@/modules/storage/storage-provider";
 
 export interface CanvasAsset {
+  storage_provider?: string | null;
   id: string;
   original_name: string;
   content_type: string;
@@ -22,6 +23,9 @@ export interface CanvasAsset {
 
 export interface CanvasAssetsResponse {
   assets: CanvasAsset[];
+  nextCursor?: string | null;
+  usage?: { designs: number; pages: number; assets: number; assetBytes: number };
+  limits?: { canvasJsonBytesPerPage: number; driveAssetBytesPerFile: number };
   error?: string;
 }
 

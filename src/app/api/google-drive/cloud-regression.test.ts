@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+import { GoogleDriveApiError } from "@/lib/google-drive-errors";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   createClient: vi.fn(),
@@ -47,6 +49,7 @@ type GoogleDriveRouteOptions = {
 };
 
 describe("Google Drive Cloud regression routes", () => {
+  afterEach(() => vi.unstubAllEnvs());
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.resetAllMocks();
@@ -58,6 +61,7 @@ describe("Google Drive Cloud regression routes", () => {
     mocks.createAdminClient.mockReturnValue({
       rpc: vi.fn().mockResolvedValue({ error: null }),
     });
+    vi.stubEnv("GOOGLE_DRIVE_CLIENT_SECRET", "synthetic-storage-state-key");
     configureGoogleDriveMocks();
   });
 
@@ -69,24 +73,25 @@ describe("Google Drive Cloud regression routes", () => {
     );
 
     expect(response.headers.get("location")).toBe(
-      "https://app.example/auth/login?next=%2Fgallery",
+      "https://app.example/auth/login?next=%2Fsettings%2Fstorage%3Fnext%3D%252Fgallery",
     );
     expect(mocks.getGoogleDriveAuthorizationUrl).not.toHaveBeenCalled();
   });
 
   it("redirects authenticated Drive connect requests to Google and sets a state cookie", async () => {
-    const randomUUID = vi.spyOn(crypto, "randomUUID").mockReturnValue("state-1" as `${string}-${string}-${string}-${string}-${string}`);
+    const nonce = "11111111-1111-4111-8111-111111111111";
+    const randomUUID = vi.spyOn(crypto, "randomUUID").mockReturnValue(nonce);
 
     const response = await connectGET(
       new Request("https://app.example/api/google-drive/connect?next=/settings/storage"),
     );
 
     expect(mocks.getGoogleDriveAuthorizationUrl).toHaveBeenCalledWith(
-      "state-1",
+      nonce,
       "https://app.example/api/google-drive/connect?next=/settings/storage",
     );
     expect(response.headers.get("location")).toBe("https://accounts.google.test/oauth?state=state-1");
-    expect(response.headers.get("set-cookie")).toContain("kavero_google_drive_state=state-1");
+    expect(response.headers.get("set-cookie")).toContain("kavero_storage_state=");
     randomUUID.mockRestore();
   });
 
@@ -192,9 +197,22 @@ describe("Google Drive Cloud regression routes", () => {
     });
   });
 
+  it("does not ask for reconnect when the token service is temporarily unavailable", async () => {
+    configureGoogleDriveMocks({ generationCount: 1, driveConnection: activeDriveConnection() });
+    mocks.getGoogleDriveAccessTokenForUser.mockRejectedValueOnce(new Error("service unavailable"));
+    const response = await preflightGET();
+    expect(await response.json()).toMatchObject({ canSave: false, connected: true, reconnectRequired: false, warning: expect.stringContaining("Try again shortly") });
+  });
+
+  it("does not report save readiness when no token is returned", async () => {
+    configureGoogleDriveMocks({ generationCount: 1, driveConnection: activeDriveConnection() });
+    mocks.getGoogleDriveAccessTokenForUser.mockResolvedValueOnce(null);
+    expect(await (await preflightGET()).json()).toMatchObject({ canSave: false, reconnectRequired: true });
+  });
+
   it("preserves Drive token failures and allows saving regardless of generation count", async () => {
     configureGoogleDriveMocks({ generationCount: 1, driveConnection: activeDriveConnection() });
-    mocks.getGoogleDriveAccessTokenForUser.mockRejectedValueOnce(new Error("token expired"));
+    mocks.getGoogleDriveAccessTokenForUser.mockRejectedValueOnce(new GoogleDriveApiError("token expired", 400, "invalid_grant"));
 
     const tokenFailure = await preflightGET();
     expect(await tokenFailure.json()).toEqual({
@@ -247,7 +265,7 @@ describe("Google Drive Cloud regression routes", () => {
     const noTokenResponse = await disconnectPOST();
 
     expect(await noTokenResponse.json()).toEqual({ connected: false });
-    expect(rpc).toHaveBeenCalledWith("disconnect_google_drive", { p_user_id: "user-1" });
+    expect(rpc).toHaveBeenCalledWith("disconnect_google_drive", { p_user_id: "11111111-1111-4111-8111-111111111111" });
     expect(mocks.revokeGoogleOAuthToken).not.toHaveBeenCalled();
 
     mocks.getGoogleDriveRefreshToken.mockResolvedValueOnce("refresh-token");
@@ -262,7 +280,7 @@ describe("Google Drive Cloud regression routes", () => {
 });
 
 function configureGoogleDriveMocks(options: GoogleDriveRouteOptions = {}) {
-  const user = options.user === undefined ? { id: "user-1" } : options.user;
+  const user = options.user === undefined ? { id: "11111111-1111-4111-8111-111111111111" } : options.user;
   mocks.createClient.mockResolvedValue(createSupabaseClient({ ...options, user }));
 }
 

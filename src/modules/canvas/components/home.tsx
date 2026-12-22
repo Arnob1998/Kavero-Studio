@@ -15,33 +15,24 @@ import {
   WandSparkles,
   X,
 } from "lucide-react";
-import type { Design } from "@/modules/canvas/types/editor-types";
+import type { DesignSummary } from "@/modules/canvas/types/editor-types";
 import { brand } from "@/lib/brand";
 import type { CanvasAsset } from "@/modules/assets/canvas-assets";
+import { useCanvasAssets } from "@/modules/assets/use-canvas-assets";
 import { getCanvasAssetDisplayStatus } from "@/modules/assets/canvas-asset-status";
 
 interface HomeProps {
-  designs: Design[];
+  designs: DesignSummary[];
+  hasMoreDesigns?: boolean;
+  loadingMoreDesigns?: boolean;
+  loadMoreDesigns?: () => Promise<void>;
+  refreshDesigns?: () => Promise<void>;
   navigate: (to: string) => void;
   createDesign: () => Promise<string | undefined>;
   deleteDesign: (id: string) => Promise<void>;
   renameDesign: (id: string, name: string) => Promise<void>;
   error?: string | null;
   clearError?: () => void;
-}
-
-interface CanvasAssetsResponse {
-  assets: CanvasAsset[];
-  usage: {
-    designs: number;
-    pages: number;
-    assets: number;
-    assetBytes: number;
-  };
-  limits: {
-    canvasJsonBytesPerPage: number;
-    driveAssetBytesPerFile: number;
-  };
 }
 
 const glassPanelClass =
@@ -66,6 +57,10 @@ function formatBytes(bytes: number) {
 
 export function Home({
   designs,
+  hasMoreDesigns = false,
+  loadingMoreDesigns = false,
+  loadMoreDesigns,
+  refreshDesigns,
   navigate,
   createDesign,
   deleteDesign,
@@ -75,7 +70,8 @@ export function Home({
 }: HomeProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
-  const [assetsState, setAssetsState] = useState<CanvasAssetsResponse | null>(null);
+  const assetLibrary = useCanvasAssets({ includeUsage: true });
+  const assetsState = assetLibrary.data;
   const [assetError, setAssetError] = useState<string | null>(null);
   const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
   const [deletingAssetIds, setDeletingAssetIds] = useState<string[]>([]);
@@ -83,20 +79,9 @@ export function Home({
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
 
   const loadAssets = useCallback(async () => {
-    try {
-      setAssetError(null);
-      const response = await fetch("/api/canvas/assets", { cache: "no-store" });
-      const payload = (await response.json().catch(() => ({}))) as CanvasAssetsResponse & { error?: string };
-      if (!response.ok) throw new Error(payload.error ?? "Unable to load canvas assets.");
-      setAssetsState(payload);
-    } catch (error) {
-      setAssetError(error instanceof Error ? error.message : "Unable to load canvas assets.");
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadAssets();
-  }, [loadAssets]);
+    setAssetError(null);
+    await assetLibrary.refresh();
+  }, [assetLibrary.refresh]);
 
   const handleCreate = useCallback(async () => {
     try {
@@ -139,24 +124,34 @@ export function Home({
 
   const deleteAssets = async (assetsToDelete: CanvasAsset[]) => {
     const ids = assetsToDelete.map((asset) => asset.id);
+    const completed: string[] = [];
     setDeletingAssetIds(ids);
     try {
       setAssetError(null);
-      const response = await fetch("/api/canvas/assets", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assetIds: ids }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok) throw new Error(payload.error ?? "Unable to delete selected canvas assets.");
+      // Confirmed selection can span multiple pages. Respect the existing
+      // API's per-request batch size without expanding the deletion scope.
+      for (let offset = 0; offset < ids.length; offset += 200) {
+        const batch = ids.slice(offset, offset + 200);
+        const response = await fetch("/api/canvas/assets", {
+          method: "DELETE", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assetIds: batch }),
+        });
+        const payload = await response.json().catch(() => ({})) as { error?: string };
+        if (!response.ok) throw new Error(payload.error ?? "Unable to delete selected canvas assets.");
+        completed.push(...batch);
+      }
       setAssetPendingDelete([]);
-      setSelectedAssetIds((current) => current.filter((id) => !ids.includes(id)));
+      setSelectedAssetIds((current) => current.filter((id) => !completed.includes(id)));
       await loadAssets();
     } catch (error) {
-      setAssetError(error instanceof Error ? error.message : "Unable to delete selected canvas assets.");
-    } finally {
-      setDeletingAssetIds([]);
-    }
+      if (completed.length) {
+        setAssetPendingDelete(assetsToDelete.filter((asset) => !completed.includes(asset.id)));
+        setSelectedAssetIds((current) => current.filter((id) => !completed.includes(id)));
+        await loadAssets();
+      }
+      const message = error instanceof Error ? error.message : "Unable to delete selected canvas assets.";
+      setAssetError(completed.length ? `Deleted ${completed.length} selected assets. ${message}` : message);
+    } finally { setDeletingAssetIds([]); }
   };
 
   const limits = assetsState?.limits;
@@ -191,7 +186,7 @@ export function Home({
     () => [
       {
         label: "Designs",
-        value: `${designs.length}`,
+        value: `${usage?.designs ?? designs.length}`,
         detail: "No product limit",
         icon: LayoutGrid,
       },
@@ -264,9 +259,9 @@ export function Home({
           </div>
         </div>
 
-        {assetError ? (
+        {assetError || assetLibrary.error ? (
           <div className="mb-6 rounded-xl border border-red-400/20 bg-red-500/10 p-4 text-[13px] font-semibold leading-5 text-red-100">
-            {assetError}
+            {assetError ?? assetLibrary.error}
           </div>
         ) : null}
 
@@ -289,8 +284,10 @@ export function Home({
 
         <div className="mb-5 flex items-center justify-between gap-3">
           <h2 className="m-0 text-[26px] font-normal text-white">Recent</h2>
-          <span className="text-[12px] font-medium text-white/38">
-            {designs.length} design{designs.length === 1 ? "" : "s"}
+          <span className="flex items-center gap-3 text-[12px] font-medium text-white/38">
+            {designs.length} {hasMoreDesigns ? "designs loaded" : designs.length === 1 ? "design" : "designs"}
+            {refreshDesigns ? <button type="button" disabled={loadingMoreDesigns}
+              className="underline disabled:opacity-50" onClick={() => void refreshDesigns()}>Refresh designs</button> : null}
           </span>
         </div>
 
@@ -316,15 +313,21 @@ export function Home({
                   onRename={(event) => startRename(design.id, design.name, event)}
                   onFinishRename={finishRename}
                   onCancelRename={() => setEditingId(null)}
-                  onDelete={() => void deleteDesign(design.id)}
+                  onDelete={() => { void deleteDesign(design.id).then(loadAssets); }}
                 />
               ))}
             </div>
           )}
+          {hasMoreDesigns && loadMoreDesigns ? <button type="button" disabled={loadingMoreDesigns}
+            className="mt-4 rounded-lg border border-white/15 px-4 py-2 text-sm text-white/70 disabled:opacity-50"
+            onClick={() => void loadMoreDesigns()}>{loadingMoreDesigns ? "Loading..." : "Load more designs"}</button> : null}
         </section>
 
         <AssetStorageStrip
           assets={assets}
+          hasMore={assetLibrary.hasMore}
+          loading={assetLibrary.loading}
+          loadMore={assetLibrary.loadMore}
           deletingAssetId={deletingAssetId}
           deletingAssetIds={deletingAssetIds}
           selectedAssetIds={selectedAssetIds}
@@ -394,7 +397,7 @@ function DesignCard({
   onCancelRename,
   onDelete,
 }: {
-  design: Design;
+  design: DesignSummary;
   editing: boolean;
   editName: string;
   onEditNameChange: (value: string) => void;
@@ -411,7 +414,7 @@ function DesignCard({
       <button className="block w-full cursor-pointer border-0 bg-transparent p-0 text-left" onClick={onOpen}>
         <div className="grid aspect-[4/3] place-items-center bg-black/36">
           {design.thumbnail_url ? (
-            <img className="h-full w-full object-cover" src={design.thumbnail_url} alt="" />
+            <img className="h-full w-full object-cover" src={design.thumbnail_url} alt="" loading="lazy" decoding="async" />
           ) : (
             <span className="text-[12px] font-semibold text-white/42">
               {design.width} x {design.height}
@@ -466,6 +469,9 @@ function DesignCard({
 
 function AssetStorageStrip({
   assets,
+  hasMore,
+  loading,
+  loadMore,
   deletingAssetId,
   deletingAssetIds,
   selectedAssetIds,
@@ -477,6 +483,9 @@ function AssetStorageStrip({
   onRefresh,
 }: {
   assets: CanvasAsset[];
+  hasMore: boolean;
+  loading: boolean;
+  loadMore: () => Promise<void>;
   deletingAssetId: string | null;
   deletingAssetIds: string[];
   selectedAssetIds: string[];
@@ -489,7 +498,7 @@ function AssetStorageStrip({
 }) {
   const selectedCount = selectedAssetIds.length;
   const allSelected = assets.length > 0 && selectedCount === assets.length;
-  const bulkDeleteLabel = selectedCount > 0 ? `Delete selected (${selectedCount})` : "Delete all";
+  const bulkDeleteLabel = selectedCount > 0 ? `Delete selected (${selectedCount})` : hasMore ? "Delete loaded" : "Delete all";
 
   return (
     <section className="mb-10">
@@ -508,7 +517,7 @@ function AssetStorageStrip({
                 <span className="grid h-4 w-4 place-items-center rounded border border-white/20 bg-white/[0.035]">
                   {allSelected ? <Check size={11} /> : null}
                 </span>
-                {allSelected ? "Clear" : "Select all"}
+                {allSelected ? "Clear" : hasMore ? "Select loaded" : "Select all"}
               </button>
               <button
                 className="inline-flex h-9 items-center gap-2 rounded-lg border border-red-200/14 bg-red-500/12 px-3 text-[12px] font-semibold text-red-50/74 transition hover:border-red-100/24 hover:bg-red-500/18 hover:text-red-50 disabled:pointer-events-none disabled:opacity-40"
@@ -578,6 +587,7 @@ function AssetStorageStrip({
                   ) : (
                     <img
                       className="h-full w-full object-cover opacity-90 transition group-hover:scale-[1.03] group-hover:opacity-100"
+                      loading="lazy" decoding="async"
                       src={asset.public_url}
                       alt=""
                     />
@@ -614,6 +624,9 @@ function AssetStorageStrip({
           })}
         </div>
       )}
+      {hasMore ? <button type="button" disabled={loading}
+        className="mt-4 rounded-lg border border-white/15 px-4 py-2 text-sm text-white/70 disabled:opacity-50"
+        onClick={() => void loadMore()}>{loading ? "Loading..." : "Load more assets"}</button> : null}
     </section>
   );
 }

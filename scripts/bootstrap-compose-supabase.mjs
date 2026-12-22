@@ -14,6 +14,10 @@ const requiredBuckets = [
 ];
 
 const requiredFunctions = [
+  "public.register_generation_submission(uuid,uuid,text,text,uuid,integer)",
+  "public.claim_generation_dispatch(uuid,uuid,uuid,integer,uuid)",
+  "public.checkpoint_generation_dispatch(uuid,uuid,integer,uuid,text,jsonb)",
+  "public.cancel_queued_generation_dispatches(uuid,uuid,uuid)",
   "public.begin_local_model_removal(uuid,uuid,uuid,text,text)",
   "public.settle_local_model_removal(uuid,uuid,uuid,boolean)",
   "public.settle_local_model_account_removal(uuid,uuid,uuid,boolean)",
@@ -187,6 +191,15 @@ async function main() {
   applySql("local generation Q3 recipe", path.join(repoRoot, "supabase", "migrations", "202611010003_local_generation_q3_recipe.sql"));
   applySql("local model removal", path.join(repoRoot, "supabase", "migrations", "202611070001_local_model_removal.sql"));
   applySql("account-scoped local model removal", path.join(repoRoot, "supabase", "migrations", "202611110001_local_model_account_removal.sql"));
+  applySql("canvas integrity", path.join(repoRoot, "supabase", "migrations", "202612120001_canvas_integrity.sql"));
+  applySql("prompt reference storage", path.join(repoRoot, "supabase", "migrations", "202612120002_prompt_reference_storage.sql"));
+  applySql("library reads", path.join(repoRoot, "supabase", "migrations", "202612120003_library_reads.sql"));
+  applySql("generated-save contract", path.join(repoRoot, "supabase", "migrations", "202612130001_generation_save_contract.sql"));
+  applySql("generated-save variants", path.join(repoRoot, "supabase", "migrations", "202612130002_generation_save_variants.sql"));
+  applySql("generation submissions", path.join(repoRoot, "supabase", "migrations", "202612130003_generation_submissions.sql"));
+  applySql("independent canvas revisions", path.join(repoRoot, "supabase", "migrations", "202612130004_canvas_parent_revision.sql"));
+  applySql("canvas capacity", path.join(repoRoot, "supabase", "migrations", "202612130005_canvas_capacity.sql"));
+  applySql("prompt recovery claim", path.join(repoRoot, "supabase", "migrations", "202612130006_prompt_recovery_claim.sql"));
   applyConnectSetupFoundation();
 
   console.log("Verifying required extensions...");

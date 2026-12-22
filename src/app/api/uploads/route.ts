@@ -1,3 +1,5 @@
+import { persistUploadMetadata } from "@/modules/storage/persist-upload-metadata";
+import { googleDriveFailure } from "@/lib/google-drive-errors";
 import { NextResponse } from "next/server";
 import {
   createGoogleDriveFolder,
@@ -92,8 +94,9 @@ export async function POST(request: Request) {
   let accessToken: string | null = null;
   try {
     accessToken = await getGoogleDriveAccessTokenForUser(user.id);
-  } catch {
-    return jsonError("Google Drive needs to be reconnected.", 409);
+  } catch (error) {
+    const failure = googleDriveFailure(error, "Unable to refresh Google Drive access. Try again shortly.");
+    return jsonError(failure.message, failure.status);
   }
 
   if (!accessToken) {
@@ -109,7 +112,8 @@ export async function POST(request: Request) {
       return jsonError("Google Drive needs to be reconnected.", 409);
     }
 
-    return jsonError("Unable to prepare Google Drive canvas folder.", 502);
+    const failure = googleDriveFailure(error, "Unable to prepare Google Drive canvas folder.");
+    return jsonError(failure.message, failure.status);
   }
   if (!folderId) return jsonError("Google Drive is not connected.", 409);
 
@@ -129,7 +133,8 @@ export async function POST(request: Request) {
     }
 
     if (!isGoogleDriveMissingError(error)) {
-      return jsonError("Unable to upload file to Google Drive.", 502);
+      const failure = googleDriveFailure(error, "Unable to upload file to Google Drive.");
+      return jsonError(failure.message, failure.status);
     }
 
     await markGoogleDriveCanvasFolderMissing(user.id);
@@ -150,32 +155,41 @@ export async function POST(request: Request) {
         return jsonError("Google Drive needs to be reconnected.", 409);
       }
 
-      return jsonError("Unable to recreate Google Drive canvas folder.", 502);
+      const failure = googleDriveFailure(retryError, "Unable to recreate Google Drive canvas folder.");
+      return jsonError(failure.message, failure.status);
     }
   }
 
   if (!driveFile.id) return jsonError("Google Drive did not return a file id.", 502);
 
-  const { error: insertError } = await admin.from("canvas_assets").insert({
-    id: assetId,
-    user_id: user.id,
-    storage_provider: "google-drive",
-    bucket: "google-drive",
-    storage_path: driveFile.id,
-    original_name: originalName,
-    content_type: file.type,
-    size_bytes: file.size,
-    public_url: stableUrl,
-    drive_file_id: driveFile.id,
-    drive_file_name: driveFile.name ?? `${assetId}-${originalName}`,
-    drive_web_view_link: driveFile.webViewLink ?? null,
-    drive_status: "available",
-    last_used_at: new Date().toISOString(),
+  const result = await persistUploadMetadata({
+    admin, table: "canvas_assets",
+    identity: { storage_provider: "google-drive", drive_file_id: driveFile.id, storage_path: driveFile.id },
+    row: {
+      id: assetId,
+      user_id: user.id,
+      storage_provider: "google-drive",
+      bucket: "google-drive",
+      storage_path: driveFile.id,
+      original_name: originalName,
+      content_type: file.type,
+      size_bytes: file.size,
+      public_url: stableUrl,
+      drive_file_id: driveFile.id,
+      drive_file_name: driveFile.name ?? `${assetId}-${originalName}`,
+      drive_web_view_link: driveFile.webViewLink ?? null,
+      drive_status: "available",
+      last_used_at: new Date().toISOString(),
+    },
   });
 
-  if (insertError) {
-    await deleteGoogleDriveFile(accessToken, driveFile.id).catch(() => undefined);
-    return jsonError("Unable to save upload metadata.", 500);
+  if (result.status === "failed") {
+    if (result.safeToClean) {
+      await deleteGoogleDriveFile(accessToken, driveFile.id).catch(error => console.error("Unable to clean up rejected canvas upload", error));
+      return jsonError("Unable to save upload metadata.", 500);
+    }
+    console.error("Legacy canvas upload metadata confirmation pending", { assetId, driveFileId: driveFile.id });
+    return NextResponse.json({ error: "The save could not be confirmed. The uploaded file was retained. Check your library before uploading again.", recovery: { assetId } }, { status: 503 });
   }
 
   return NextResponse.json({

@@ -3,9 +3,10 @@ import { z } from "zod";
 import { getDeploymentProfile, isLocalFirstDeploymentProfile } from "@/lib/deployment-profile";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { CANVAS_JSON_MAX_BYTES, CANVAS_CAPACITY_MESSAGE } from "./limits";
 
 export const CANVAS_LIMITS = {
-  canvasJsonBytesPerPage: 250 * 1024,
+  canvasJsonBytesPerPage: CANVAS_JSON_MAX_BYTES,
   driveAssetBytesPerFile: 10 * 1024 * 1024,
 } as const;
 
@@ -44,7 +45,7 @@ function hasExternalCanvasImageSource(value: unknown): boolean {
 export const canvasJsonSchema = z
   .string()
   .refine((value) => byteSize(value) <= CANVAS_LIMITS.canvasJsonBytesPerPage, {
-    message: "Canvas page is too large.",
+    message: CANVAS_CAPACITY_MESSAGE,
   })
   .refine((value) => !embeddedAssetPattern.test(value), {
     message: "Canvas assets must be uploaded to Google Drive, not embedded in canvas JSON.",
@@ -58,6 +59,9 @@ export const canvasJsonSchema = z
   }, { message: "Canvas image sources must use Kavero Google Drive asset URLs." });
 
 export const designPayloadSchema = z.object({
+  touch: z.boolean().optional(),
+  return_receipt: z.boolean().optional(),
+  expected_updated_at: z.string().datetime({ offset: true }).optional(),
   name: z.string().trim().min(1).max(120).optional(),
   canvas_json: canvasJsonSchema.optional(),
   width: z.number().int().min(100).max(8000).optional(),
@@ -67,6 +71,8 @@ export const designPayloadSchema = z.object({
 });
 
 export const pagePayloadSchema = z.object({
+  return_receipt: z.boolean().optional(),
+  expected_updated_at: z.string().datetime({ offset: true }).optional(),
   title: z.string().trim().min(1).max(80).optional(),
   canvas_json: canvasJsonSchema.optional(),
   after_sort_order: z.number().int().min(0).max(1000).optional(),
@@ -81,7 +87,12 @@ export function jsonError(message: string, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
-export async function getCanvasUser() {
+export function canvasPayloadError(error: z.ZodError, fallback: string) {
+  return error.issues.some(issue => issue.path.includes("canvas_json") && issue.message === CANVAS_CAPACITY_MESSAGE)
+    ? jsonError(CANVAS_CAPACITY_MESSAGE, 413) : jsonError(fallback, 400);
+}
+
+export async function getCanvasUser(request?: Request) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -89,6 +100,8 @@ export async function getCanvasUser() {
   } = await supabase.auth.getUser();
 
   if (error || !user) return null;
+  const expectedOwner = request?.headers.get("X-Kavero-Owner");
+  if (expectedOwner && expectedOwner !== user.id) return null;
   return user;
 }
 

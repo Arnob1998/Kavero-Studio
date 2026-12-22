@@ -46,6 +46,7 @@ function responseIds(response: Response) {
 }
 
 export class LiteLlmClient {
+  private readonly signal?: AbortSignal;
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly routingSecret: string;
@@ -53,6 +54,7 @@ export class LiteLlmClient {
   private readonly now: NonNullable<LiteLlmClientOptions["now"]>;
 
   constructor(options: LiteLlmClientOptions) {
+    this.signal = options.signal;
     this.baseUrl = trimTrailingSlash(options.config.baseUrl);
     this.apiKey = options.config.apiKey;
     this.routingSecret = options.config.routingSecret;
@@ -138,6 +140,7 @@ export class LiteLlmClient {
         method: options.method,
         headers,
         body: serializedBody as BodyInit | undefined,
+        ...(this.signal ? { signal: this.signal } : {}),
       });
     } catch (error) {
       throw createNetworkModelGatewayError(error, options.context);

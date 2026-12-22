@@ -1,7 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("@/modules/generation/services/submission-service", () => ({ beginGenerationSubmission: mocks.beginSubmission }));
+vi.mock("@/modules/generation/persistence/persist-generated-images", () => ({ persistGeneratedImages: mocks.persist }));
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_IMAGE_GENERATION_MODEL_ALIAS } from "@/modules/model-providers";
 
 const mocks = vi.hoisted(() => ({
+  persist: vi.fn(),
+  beginSubmission: vi.fn(),
   createClient: vi.fn(),
   createAdminClient: vi.fn(),
   getUserProviderApiKey: vi.fn(),
@@ -9,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   getGoogleDriveConnection: vi.fn(),
   getGoogleDriveAccessTokenForUser: vi.fn(),
   uploadGoogleDriveFile: vi.fn(),
+  deleteGoogleDriveFile: vi.fn(),
   createGoogleDriveFolder: vi.fn(),
   updateGoogleDriveFolder: vi.fn(),
   markGoogleDriveFolderMissing: vi.fn(),
@@ -60,6 +65,7 @@ vi.mock("@/lib/google-drive", () => ({
   },
   updateGoogleDriveFolder: mocks.updateGoogleDriveFolder,
   uploadGoogleDriveFile: mocks.uploadGoogleDriveFile,
+  deleteGoogleDriveFile: mocks.deleteGoogleDriveFile,
 }));
 
 vi.mock("@/modules/storage/backends/supabase-storage/supabase-storage-backend", () => ({
@@ -252,10 +258,15 @@ function createAdminClient() {
   const generationRunDeleteEqUser = vi.fn(async (): Promise<{ error: unknown | null }> => ({ error: null }));
   const generationRunDeleteEqId = vi.fn(() => ({ eq: generationRunDeleteEqUser }));
   const generationRunDelete = vi.fn(() => ({ eq: generationRunDeleteEqId }));
+  const recoveryRead = vi.fn(async (): Promise<{ data: Record<string, unknown> | null; error: unknown }> => ({ data: null, error: null }));
+  const recoveryQuery = { eq: vi.fn(), maybeSingle: recoveryRead };
+  recoveryQuery.eq.mockReturnValue(recoveryQuery);
+  const recoverySelect = vi.fn(() => recoveryQuery);
   const from = vi.fn((table: TableName) => {
     if (table === "generation_runs") {
       return {
         insert: generationRunInsert,
+        select: recoverySelect,
         delete: generationRunDelete,
       };
     }
@@ -263,6 +274,7 @@ function createAdminClient() {
     if (table === "generated_images") {
       return {
         insert: generatedImageInsert,
+        select: recoverySelect,
       };
     }
 
@@ -273,6 +285,9 @@ function createAdminClient() {
     from,
     __mocks: {
       generationRunInsert,
+      recoveryRead,
+      recoverySelect,
+      recoveryQuery,
       generatedImageInsert,
       generationRunDelete,
       generationRunDeleteEqId,
@@ -312,6 +327,7 @@ async function json(response: Response) {
 }
 
 describe("/api/generate POST", () => {
+  afterEach(() => vi.unstubAllEnvs());
   let supabase: ReturnType<typeof createSupabaseClient>;
   let admin: ReturnType<typeof createAdminClient>;
 
@@ -331,7 +347,15 @@ describe("/api/generate POST", () => {
     mocks.getGoogleDriveConnection.mockResolvedValue({
       folder_id: "folder-1",
     });
+    mocks.beginSubmission.mockImplementation(async () => ({ operation: {
+      id: "00000000-0000-4000-8000-000000000001", warning: null,
+      runVariant: async (_index: number, _signal: AbortSignal, generate: () => Promise<unknown>) => generate(),
+      cancelQueued: async () => {}, confirmSaveHandoff: async () => {},
+      saveIdentity: (images: Array<{ id: string }>) => ({ batchId: "00000000-0000-4000-8000-000000000001", imageIds: Object.fromEntries(images.map(image => [image.id, image.id])) }),
+    } }));
+    mocks.persist.mockResolvedValue({ saved: 1, warning: null, storageLabel: "Google Drive", generationId: "saved-run", generatedImageIds: ["saved-image"] });
     mocks.getGoogleDriveAccessTokenForUser.mockResolvedValue("drive-token");
+    mocks.deleteGoogleDriveFile.mockResolvedValue(undefined);
     mocks.uploadGoogleDriveFile.mockResolvedValue({
       id: "drive-file-1",
       name: "image.png",
@@ -623,12 +647,10 @@ describe("/api/generate POST", () => {
       generatedImageIds: [expect.any(String)],
     });
     const persistence = body.persistence as { generatedImageIds: string[] };
-    expect(admin.__mocks.generationRunInsert).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({
       settings: expect.objectContaining({ sequenceContext }),
     }));
-    expect(admin.__mocks.generatedImageInsert).toHaveBeenCalledWith(expect.objectContaining({
-      id: persistence.generatedImageIds[0],
-    }));
+    expect(persistence.generatedImageIds).toEqual(["saved-image"]);
   });
 
   it("persists Gemini edit lineage and the selected source reference without mutating the source", async () => {
@@ -644,14 +666,14 @@ describe("/api/generate POST", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.generateContent).toHaveBeenCalledOnce();
-    expect(admin.__mocks.generationRunInsert).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({
       prompt: "Make the windows glow warmly",
       settings: expect.objectContaining({
         sourceGenerationId: "run-source",
         sourceImageId: "image-source",
         clientRunId: "run-edit",
       }),
-      reference_images: [{ mimeType: "image/png", name: "reference-1.png" }],
+      referenceImages: expect.arrayContaining([expect.objectContaining({ mimeType: "image/png", name: "reference-1.png" })]),
     }));
     expect(body.settings).toMatchObject({
       sourceGenerationId: "run-source",
@@ -739,9 +761,9 @@ describe("/api/generate POST", () => {
       modelLabel: "GPT Image 2",
       images: [{ dataUrl: "data:image/png;base64,R0lGODlhAQABAIAAAAUEBA==", mimeType: "image/png" }],
     });
-    expect(admin.__mocks.generationRunInsert).toHaveBeenCalledWith(expect.objectContaining({
-      model_id: "kavero-image-openai-gpt-image-2",
-      model_label: "GPT Image 2",
+    expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({
+      model: "kavero-image-openai-gpt-image-2",
+      modelLabel: "GPT Image 2",
     }));
   });
 
@@ -797,9 +819,9 @@ describe("/api/generate POST", () => {
       model: "kavero-image-azure-gpt-image-2",
       modelLabel: "Azure GPT Image 2",
     });
-    expect(admin.__mocks.generationRunInsert).toHaveBeenCalledWith(expect.objectContaining({
-      model_id: "kavero-image-azure-gpt-image-2",
-      model_label: "Azure GPT Image 2",
+    expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({
+      model: "kavero-image-azure-gpt-image-2",
+      modelLabel: "Azure GPT Image 2",
     }));
   });
 
@@ -818,7 +840,7 @@ describe("/api/generate POST", () => {
     })));
     expect(response.status).toBe(400);
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(admin.__mocks.generationRunInsert).not.toHaveBeenCalled();
+    expect(mocks.persist).not.toHaveBeenCalled();
   });
 
   it("creates no persistence side effects for malformed Azure image responses", async () => {
@@ -837,7 +859,7 @@ describe("/api/generate POST", () => {
     vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => gatewayJsonResponse({ data: [] })));
     const response = await POST(request(validBody({ model: "azure-gpt-image-2", imageSize: "auto" })));
     expect(response.status).toBe(502);
-    expect(admin.__mocks.generationRunInsert).not.toHaveBeenCalled();
+    expect(mocks.persist).not.toHaveBeenCalled();
     expect(admin.__mocks.generatedImageInsert).not.toHaveBeenCalled();
   });
 
@@ -854,7 +876,7 @@ describe("/api/generate POST", () => {
 
     expect(response.status).toBe(400);
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(admin.__mocks.generationRunInsert).not.toHaveBeenCalled();
+    expect(mocks.persist).not.toHaveBeenCalled();
   });
 
   it("fails closed for GPT Image 2 mask requests before upstream traffic", async () => {
@@ -883,7 +905,7 @@ describe("/api/generate POST", () => {
     const response = await POST(request(validBody({ model: "gpt-image-2", imageSize: "auto" })));
 
     expect(response.status).toBe(502);
-    expect(admin.__mocks.generationRunInsert).not.toHaveBeenCalled();
+    expect(mocks.persist).not.toHaveBeenCalled();
     expect(admin.__mocks.generatedImageInsert).not.toHaveBeenCalled();
   });
 
@@ -903,7 +925,7 @@ describe("/api/generate POST", () => {
       details: { code: "model-selection-stale", selectedModelAlias: "kavero-image-openai-gpt-image-2" },
     });
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(admin.__mocks.generationRunInsert).not.toHaveBeenCalled();
+    expect(mocks.persist).not.toHaveBeenCalled();
   });
 
   it("injects only trusted image credentials and strips reserved caller fields", async () => {
@@ -1009,21 +1031,15 @@ describe("/api/generate POST", () => {
 
     expect(response.status).toBe(200);
     expect(body.model).toBe("kavero-image-generation-default");
-    expect(admin.__mocks.generationRunInsert).toHaveBeenCalledWith(
+    expect(mocks.persist).toHaveBeenCalledWith(
       expect.objectContaining({
-        user_id: "user-1",
+        userId: "user-1",
         prompt: "Gateway product image",
-        model_id: "kavero-image-generation-default",
-        model_label: "Nano Banana 2",
-        storage_provider: "google-drive",
+        model: "kavero-image-generation-default",
+        modelLabel: "Nano Banana 2",
       }),
     );
-    expect(admin.__mocks.generatedImageInsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mime_type: "image/png",
-        storage_provider: "google-drive",
-      }),
-    );
+    expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({ images: expect.arrayContaining([expect.objectContaining({ mimeType: "image/png" })]) }));
   });
 
   it("preserves partial generation warning behavior on the gateway path", async () => {
@@ -1046,7 +1062,7 @@ describe("/api/generate POST", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(body.text).toBe("First gateway result");
     expect(body.warnings).toEqual([
-      "One or more generations failed. Please try again.",
+      "Some outputs did not complete. Review the received images before starting another generation; active provider work may still be billable.",
       "Saved 1 image to Google Drive.",
     ]);
     expect(JSON.stringify(body)).not.toContain("SECRET");
@@ -1069,7 +1085,7 @@ describe("/api/generate POST", () => {
     expect(response.status).toBe(502);
     expect(body).toMatchObject({
       error: "Image generation returned an invalid response.",
-      details: { warnings: ["One or more generations failed. Please try again."] },
+      details: { warnings: ["Some outputs did not complete. Review the received images before starting another generation; active provider work may still be billable."] },
     });
     expect(JSON.stringify(body)).not.toContain("data:image");
     expect(mocks.generateContent).not.toHaveBeenCalled();
@@ -1105,7 +1121,7 @@ describe("/api/generate POST", () => {
     expect(mocks.generateContent).toHaveBeenCalledTimes(2);
     expect(body.text).toBe("First result");
     expect(body.warnings).toEqual([
-      "One or more generations failed. Please try again.",
+      "Some outputs did not complete. Review the received images before starting another generation; active provider work may still be billable.",
       "Saved 1 image to Google Drive.",
     ]);
   });
@@ -1192,536 +1208,107 @@ describe("/api/generate POST", () => {
     );
   });
 
-  it("attempts generation run insert, Drive uploads, and generated image insert on successful generation", async () => {
-    const response = await POST(request(validBody({ prompt: "A clean product image" })));
 
-    expect(response.status).toBe(200);
-    expect(admin.__mocks.generationRunInsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        user_id: "user-1",
-        prompt: "A clean product image",
-        model_id: "gemini-3.1-flash-image-preview",
-        model_label: "Nano Banana 2",
-        storage_provider: "google-drive",
-      }),
-    );
-    expect(mocks.uploadGoogleDriveFile).toHaveBeenCalledTimes(2);
-    expect(admin.__mocks.generatedImageInsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        user_id: "user-1",
-        variant: 1,
-        mime_type: "image/png",
-        drive_file_id: "drive-file-1",
-        drive_file_name: "image.png",
-        drive_web_view_link: "https://drive.example/image",
-        drive_metadata_file_id: "drive-file-1",
-        drive_status: "available",
-        storage_provider: "google-drive",
-        storage_kind: "connected",
-        storage_status: "available",
-        storage_ref: expect.objectContaining({
-          providerId: "google-drive",
-          kind: "connected",
-          purpose: "generated-image",
-          externalId: "drive-file-1",
-          externalUrl: "https://drive.example/image",
-          status: "available",
-        }),
-        metadata_storage_ref: expect.objectContaining({
-          providerId: "google-drive",
-          kind: "connected",
-          purpose: "generated-metadata",
-          externalId: "drive-file-1",
-          status: "available",
-        }),
-        storage_metadata: {
-          providerId: "google-drive",
-          imageObjectName: "image.png",
-          metadataObjectName: "image.png",
-        },
-        storage_external_id: "drive-file-1",
-        storage_external_url: "https://drive.example/image",
-      }),
-    );
+
+  it.each([false, true])("bounds real route dispatch and preserves all variants (gateway=%s)", async (gateway) => {
+    vi.stubEnv("KAVERO_GENERATION_CONCURRENCY", "1");
+    if (gateway) enableGateway();
+    const release: Array<() => void> = [];
+    let active = 0, peak = 0;
+    const provider = async () => {
+      active++; peak = Math.max(peak, active);
+      await new Promise<void>((resolve) => release.push(resolve));
+      active--;
+      return gateway ? gatewayJsonResponse(gatewayImageResponse()) : okImageResponse();
+    };
+    const transport = vi.fn(provider);
+    if (gateway) vi.stubGlobal("fetch", transport);
+    else mocks.generateContent.mockImplementation(transport);
+    const response = POST(request(validBody({ count: 3 })));
+    await vi.waitFor(() => expect(release).toHaveLength(1));
+    expect(transport).toHaveBeenCalledTimes(1);
+    for (let index = 0; index < 3; index++) {
+      await vi.waitFor(() => expect(release).toHaveLength(index + 1));
+      release[index]!();
+    }
+    const reply = await response;
+    expect(reply.status).toBe(200); expect(peak).toBe(1);
+    expect((await json(reply)).images).toHaveLength(3);
+    if (gateway) expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    else expect(mocks.generateContent.mock.calls[0]?.[0].config).toMatchObject({ abortSignal: expect.any(AbortSignal), httpOptions: { retryOptions: { attempts: 1 } } });
   });
 
-  it("uses the current Google Drive path when storage provider env is missing", async () => {
-    delete process.env.KAVERO_STORAGE_PROVIDER;
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Saved 1 image to Google Drive."]);
-    expect(mocks.uploadGoogleDriveFile).toHaveBeenCalledTimes(2);
-    expect(mocks.createSupabaseStorageBackend).not.toHaveBeenCalled();
-  });
-
-  it("uses the current Google Drive path when storage provider env is empty", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "   ";
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Saved 1 image to Google Drive."]);
-    expect(mocks.uploadGoogleDriveFile).toHaveBeenCalledTimes(2);
-    expect(mocks.createSupabaseStorageBackend).not.toHaveBeenCalled();
-  });
-
-  it("falls back to Google Drive when storage provider env is invalid", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "typo-provider";
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Saved 1 image to Google Drive."]);
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining("Ignoring invalid KAVERO_STORAGE_PROVIDER value"),
-    );
-    expect(mocks.uploadGoogleDriveFile).toHaveBeenCalledTimes(2);
-    expect(mocks.createSupabaseStorageBackend).not.toHaveBeenCalled();
-  });
-
-  it("saves generated image and metadata through managed storage when explicitly enabled", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
-
-    const response = await POST(request(validBody({ prompt: "Managed product image" })));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Saved 1 image to Kavero storage."]);
-    expect(mocks.uploadGoogleDriveFile).not.toHaveBeenCalled();
-    expect(mocks.createSupabaseStorageBackend).toHaveBeenCalledTimes(1);
-    expect(mocks.managedEnsureReady).toHaveBeenCalledWith({
-      userId: "user-1",
-      purpose: "generated-image",
+  it.each([false, true])("stops queued variants on cancellation and retains a returned active image (gateway=%s)", async (gateway) => {
+    vi.stubEnv("KAVERO_GENERATION_CONCURRENCY", "1");
+    if (gateway) enableGateway();
+    const controller = new AbortController();
+    let finish!: () => void;
+    const provider = vi.fn(async () => {
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return gateway ? gatewayJsonResponse(gatewayImageResponse()) : okImageResponse();
     });
-    expect(mocks.managedEnsureReady).toHaveBeenCalledWith({
-      userId: "user-1",
-      purpose: "generated-metadata",
+    if (gateway) vi.stubGlobal("fetch", provider); else mocks.generateContent.mockImplementation(provider);
+    const response = POST(new Request("http://localhost/api/generate", { method: "POST", signal: controller.signal, body: JSON.stringify(validBody({ count: 3 })) }));
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce());
+    controller.abort(); finish();
+    const reply = await response;
+    expect(reply.status).toBe(200); expect(provider).toHaveBeenCalledOnce();
+    expect((await json(reply)).images).toHaveLength(1);
+    expect(mocks.persist).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("rejects aggregate reference size before provider work (gateway=%s)", async (gateway) => {
+    vi.stubEnv("KAVERO_GENERATION_MAX_REFERENCE_BYTES", "2");
+    if (gateway) enableGateway();
+    const transport = vi.fn(); vi.stubGlobal("fetch", transport);
+    const response = await POST(request(validBody({ referenceImages: [referenceImage(1), referenceImage(2)] })));
+    expect(response.status).toBe(413);
+    expect(mocks.generateContent).not.toHaveBeenCalled(); expect(transport).not.toHaveBeenCalled(); expect(mocks.persist).not.toHaveBeenCalled();
+  });
+
+  it("rejects oversized JSON and invalid operator settings before dispatch", async () => {
+    vi.stubEnv("KAVERO_GENERATION_MAX_BODY_BYTES", "5");
+    expect((await POST(request(validBody()))).status).toBe(413);
+    vi.stubEnv("KAVERO_GENERATION_CONCURRENCY", "0");
+    expect((await POST(request(validBody()))).status).toBe(503);
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+  });
+
+  it("shares admission across owners without mixing their Gemini keys or save ownership", async () => {
+    vi.stubEnv("KAVERO_GENERATION_CONCURRENCY", "1");
+    mocks.createClient.mockResolvedValueOnce(createSupabaseClient({ user: { id: "owner-a" } })).mockResolvedValueOnce(createSupabaseClient({ user: { id: "owner-b" } }));
+    mocks.getUserProviderApiKey.mockImplementation(async (owner: string) => `key-${owner}`);
+    const seen: Array<{ key: string; prompt: string }> = [];
+    const release: Array<() => void> = [];
+    mocks.googleGenAI.mockImplementation(function ({ apiKey }: { apiKey: string }) {
+      return { models: { generateContent: async (input: { contents: Array<{ text?: string }> }) => {
+        seen.push({ key: apiKey, prompt: input.contents[0]?.text ?? "" });
+        await new Promise<void>((resolve) => release.push(resolve));
+        return okImageResponse();
+      } } };
     });
-    expect(mocks.managedUploadObject).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: "user-1",
-        purpose: "generated-image",
-        mimeType: "image/png",
-        metadata: expect.objectContaining({
-          objectKey: expect.stringContaining("/generated-images/"),
-        }),
-      }),
-    );
-    expect(mocks.managedUploadObject).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: "user-1",
-        purpose: "generated-metadata",
-        mimeType: "application/json",
-        metadata: expect.objectContaining({
-          objectKey: expect.stringContaining("/generated-metadata/"),
-        }),
-      }),
-    );
-    expect(admin.__mocks.generationRunInsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        storage_provider: "kavero-managed",
-      }),
-    );
-    expect(admin.__mocks.generatedImageInsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        drive_file_id: null,
-        drive_file_name: null,
-        drive_web_view_link: null,
-        drive_metadata_file_id: null,
-        storage_provider: "kavero-managed",
-        storage_kind: "managed",
-        storage_status: "available",
-        storage_ref: expect.objectContaining({
-          providerId: "kavero-managed",
-          purpose: "generated-image",
-          metadata: expect.objectContaining({ backendProviderId: "supabase-storage" }),
-        }),
-        metadata_storage_ref: expect.objectContaining({
-          providerId: "kavero-managed",
-          purpose: "generated-metadata",
-          metadata: expect.objectContaining({ backendProviderId: "supabase-storage" }),
-        }),
-        storage_external_id: null,
-        storage_external_url: null,
-      }),
-    );
+    const first = POST(request(validBody({ prompt: "owner a" })));
+    const second = POST(request(validBody({ prompt: "owner b" })));
+    await vi.waitFor(() => expect(release).toHaveLength(1));
+    release[0]!();
+    await vi.waitFor(() => expect(release).toHaveLength(2));
+    release[1]!();
+    expect((await first).status).toBe(200); expect((await second).status).toBe(200);
+    expect(seen).toEqual([{ key: "key-owner-a", prompt: "owner a" }, { key: "key-owner-b", prompt: "owner b" }]);
+    expect(mocks.persist.mock.calls.map(([input]) => input.userId)).toEqual(["owner-a", "owner-b"]);
   });
 
-  it("saves generated image and metadata through local filesystem when configured", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
-    process.env.KAVERO_MANAGED_STORAGE_BACKEND = "local-filesystem";
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Saved 1 image to Kavero storage."]);
-    expect(mocks.uploadGoogleDriveFile).not.toHaveBeenCalled();
-    expect(mocks.createSupabaseStorageBackend).not.toHaveBeenCalled();
-    expect(mocks.createLocalFilesystemStorageBackend).toHaveBeenCalledWith({
-      env: expect.objectContaining({ KAVERO_MANAGED_STORAGE_BACKEND: "local-filesystem" }),
-    });
-    expect(admin.__mocks.generatedImageInsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        storage_provider: "kavero-managed",
-        storage_ref: expect.objectContaining({
-          providerId: "kavero-managed",
-          metadata: expect.objectContaining({ backendProviderId: "local-filesystem" }),
-        }),
-        metadata_storage_ref: expect.objectContaining({
-          providerId: "kavero-managed",
-          metadata: expect.objectContaining({ backendProviderId: "local-filesystem" }),
-        }),
-        storage_metadata: expect.objectContaining({
-          providerId: "kavero-managed",
-          backendProviderId: "local-filesystem",
-        }),
-      }),
-    );
+  it.each([false, true])("does not dispatch when durable submission registration refuses work (gateway=%s)", async (gateway) => {
+    if (gateway) enableGateway();
+    const transport = vi.fn(); vi.stubGlobal("fetch", transport);
+    mocks.beginSubmission.mockResolvedValueOnce({ response: Response.json({ error: "Already submitted" }, { status: 409 }) });
+    expect((await POST(request(validBody({ clientRunId: "same-run" })))).status).toBe(409);
+    expect(mocks.generateContent).not.toHaveBeenCalled(); expect(transport).not.toHaveBeenCalled(); expect(mocks.persist).not.toHaveBeenCalled();
   });
 
-  it("returns a non-blocking warning when managed buckets are not configured", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
-    mocks.managedEnsureReady.mockRejectedValueOnce(new Error("bucket missing"));
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual([
-      "Generated images are ready, but Kavero could not save them to managed storage.",
-    ]);
-    expect(mocks.uploadGoogleDriveFile).not.toHaveBeenCalled();
-    expect(mocks.managedUploadObject).not.toHaveBeenCalled();
-    expect(admin.__mocks.generationRunInsert).not.toHaveBeenCalled();
+  it("refuses a changed browser account before loading model settings or dispatching", async () => {
+    const response = await POST(new Request("http://localhost/api/generate", { method: "POST", headers: { "x-kavero-generation-owner": "previous-owner" }, body: JSON.stringify(validBody()) }));
+    expect(response.status).toBe(409); expect(mocks.beginSubmission).not.toHaveBeenCalled(); expect(mocks.generateContent).not.toHaveBeenCalled();
   });
 
-  it("preserves managed partial image-save warning behavior when multiple generated images exist", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
-    mocks.generateContent.mockResolvedValueOnce(
-      multiImageResponse([
-        { data: "AAAA" },
-        { data: "BBBB" },
-      ]),
-    );
-    admin.__mocks.generatedImageInsert
-      .mockResolvedValueOnce({ error: null })
-      .mockResolvedValueOnce({ error: new Error("second image insert failed") });
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual([
-      "Saved 1/2 images to Kavero storage. Download any unsaved images you want to keep.",
-    ]);
-    expect(mocks.uploadGoogleDriveFile).not.toHaveBeenCalled();
-    expect(admin.__mocks.generationRunDelete).not.toHaveBeenCalled();
-  });
-
-  it("cleans up managed image and metadata objects when DB image insert fails", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
-    admin.__mocks.generatedImageInsert.mockResolvedValueOnce({
-      error: new Error("image insert failed"),
-    });
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Generated images could not be saved to managed storage."]);
-    expect(mocks.managedDeleteObject).toHaveBeenCalledTimes(2);
-    expect(mocks.managedDeleteObject).toHaveBeenCalledWith({
-      userId: "user-1",
-      ref: expect.objectContaining({
-        providerId: "kavero-managed",
-        purpose: "generated-image",
-      }),
-    });
-    expect(mocks.managedDeleteObject).toHaveBeenCalledWith({
-      userId: "user-1",
-      ref: expect.objectContaining({
-        providerId: "kavero-managed",
-        purpose: "generated-metadata",
-      }),
-    });
-    expect(admin.__mocks.generationRunDelete).toHaveBeenCalled();
-  });
-
-  it("cleans up managed image object when metadata upload fails", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
-    mocks.managedUploadObject.mockImplementation(
-      async (input: { purpose: "generated-image" | "generated-metadata"; name: string; mimeType: string }) => {
-        if (input.purpose === "generated-metadata") {
-          throw new Error("metadata upload failed");
-        }
-        return managedObject(input.purpose, input.name, input.mimeType);
-      },
-    );
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Generated images could not be saved to managed storage."]);
-    expect(mocks.managedDeleteObject).toHaveBeenCalledTimes(1);
-    expect(mocks.managedDeleteObject).toHaveBeenCalledWith({
-      userId: "user-1",
-      ref: expect.objectContaining({
-        providerId: "kavero-managed",
-        purpose: "generated-image",
-      }),
-    });
-    expect(admin.__mocks.generationRunDelete).toHaveBeenCalled();
-  });
-
-  it("cleans up only failed managed image refs during partial saves", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
-    mocks.generateContent.mockResolvedValueOnce(
-      multiImageResponse([
-        { data: "AAAA" },
-        { data: "BBBB" },
-      ]),
-    );
-    admin.__mocks.generatedImageInsert
-      .mockResolvedValueOnce({ error: null })
-      .mockResolvedValueOnce({ error: new Error("second image insert failed") });
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-    const deletedObjectKeys = mocks.managedDeleteObject.mock.calls.map(
-      ([input]) => input.ref.objectKey,
-    );
-    const insertedRows = (
-      admin.__mocks.generatedImageInsert.mock.calls as unknown as Array<[
-        {
-          storage_ref: { objectKey: string };
-          metadata_storage_ref: { objectKey: string };
-        },
-      ]>
-    ).map(([row]) => row);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual([
-      "Saved 1/2 images to Kavero storage. Download any unsaved images you want to keep.",
-    ]);
-    expect(mocks.managedDeleteObject).toHaveBeenCalledTimes(2);
-    expect(
-      insertedRows.some(
-        (row) =>
-          deletedObjectKeys.includes(row.storage_ref.objectKey) &&
-          deletedObjectKeys.includes(row.metadata_storage_ref.objectKey),
-      ),
-    ).toBe(true);
-    expect(
-      insertedRows.some(
-        (row) =>
-          !deletedObjectKeys.includes(row.storage_ref.objectKey) &&
-          !deletedObjectKeys.includes(row.metadata_storage_ref.objectKey),
-      ),
-    ).toBe(true);
-    expect(admin.__mocks.generationRunDelete).not.toHaveBeenCalled();
-  });
-
-  it("cleans up all uploaded managed refs when every image insert fails", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
-    mocks.generateContent.mockResolvedValueOnce(
-      multiImageResponse([
-        { data: "AAAA" },
-        { data: "BBBB" },
-      ]),
-    );
-    admin.__mocks.generatedImageInsert
-      .mockResolvedValueOnce({ error: new Error("first image insert failed") })
-      .mockResolvedValueOnce({ error: new Error("second image insert failed") });
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Generated images could not be saved to managed storage."]);
-    expect(mocks.managedDeleteObject).toHaveBeenCalledTimes(4);
-    expect(admin.__mocks.generationRunDelete).toHaveBeenCalled();
-  });
-
-  it("does not crash generation when managed cleanup fails", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
-    admin.__mocks.generatedImageInsert.mockResolvedValueOnce({
-      error: new Error("image insert failed"),
-    });
-    mocks.managedDeleteObject.mockRejectedValueOnce(new Error("cleanup failed"));
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Generated images could not be saved to managed storage."]);
-    expect(mocks.managedDeleteObject).toHaveBeenCalledTimes(2);
-    expect(admin.__mocks.generationRunDelete).toHaveBeenCalled();
-  });
-
-  it("treats managed missing-object cleanup as safe when backend delete resolves", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
-    admin.__mocks.generatedImageInsert.mockResolvedValueOnce({
-      error: new Error("image insert failed"),
-    });
-    mocks.managedDeleteObject.mockResolvedValue(undefined);
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Generated images could not be saved to managed storage."]);
-    expect(mocks.managedDeleteObject).toHaveBeenCalledTimes(2);
-  });
-
-  it("does not upload or clean up managed objects when generation run insert fails", async () => {
-    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
-    admin.__mocks.generationRunInsert.mockResolvedValueOnce({
-      error: new Error("generation run insert failed"),
-    });
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual([
-      "Generated images are ready, but Kavero could not save the generation metadata.",
-    ]);
-    expect(mocks.managedUploadObject).not.toHaveBeenCalled();
-    expect(mocks.managedDeleteObject).not.toHaveBeenCalled();
-  });
-
-  it("preserves current non-blocking warning behavior when Drive connection is missing", async () => {
-    mocks.getGoogleDriveConnection.mockResolvedValueOnce(null);
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Connect Google Drive in Settings or Gallery to save generated history."]);
-    expect(mocks.uploadGoogleDriveFile).not.toHaveBeenCalled();
-  });
-
-  it("persists generated images when saved history is at the former plan cap", async () => {
-    supabase = createSupabaseClient({ countResult: { count: 20, error: null } });
-    mocks.createClient.mockResolvedValue(supabase);
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Saved 1 image to Google Drive."]);
-    expect(mocks.getGoogleDriveConnection).toHaveBeenCalled();
-    expect(admin.__mocks.generationRunInsert).toHaveBeenCalled();
-  });
-
-  it("preserves current missing Drive token warning behavior", async () => {
-    mocks.getGoogleDriveAccessTokenForUser.mockResolvedValueOnce(null);
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual([
-      "Google Drive is connected, but Kavero could not refresh Drive access.",
-    ]);
-    expect(mocks.uploadGoogleDriveFile).not.toHaveBeenCalled();
-    expect(admin.__mocks.generationRunInsert).not.toHaveBeenCalled();
-  });
-
-  it("recovers from a missing Drive folder and retries upload in the replacement folder", async () => {
-    const missingFolderError = new Error("missing folder");
-    mocks.uploadGoogleDriveFile
-      .mockRejectedValueOnce(missingFolderError)
-      .mockResolvedValueOnce({
-        id: "replacement-image-file",
-        name: "replacement-image.png",
-        webViewLink: "https://drive.example/replacement-image",
-      })
-      .mockResolvedValueOnce({
-        id: "replacement-metadata-file",
-        name: "replacement-image.json",
-        webViewLink: "https://drive.example/replacement-metadata",
-      });
-    mocks.isGoogleDriveMissingError.mockImplementation((error) => error === missingFolderError);
-    mocks.createGoogleDriveFolder.mockResolvedValueOnce({ id: "replacement-folder" });
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Saved 1 image to Google Drive."]);
-    expect(mocks.isGoogleDriveMissingError).toHaveBeenCalledWith(missingFolderError);
-    expect(mocks.markGoogleDriveFolderMissing).toHaveBeenCalledWith("user-1");
-    expect(mocks.createGoogleDriveFolder).toHaveBeenCalledWith("drive-token");
-    expect(mocks.updateGoogleDriveFolder).toHaveBeenCalledWith("user-1", "replacement-folder");
-    expect(mocks.uploadGoogleDriveFile).toHaveBeenNthCalledWith(
-      2,
-      "drive-token",
-      expect.objectContaining({ folderId: "replacement-folder" }),
-    );
-    expect(admin.__mocks.generatedImageInsert).toHaveBeenCalledWith(
-      expect.objectContaining({ drive_file_id: "replacement-image-file" }),
-    );
-  });
-
-  it("preserves current partial image-save warning when multiple generated images exist", async () => {
-    mocks.generateContent.mockResolvedValueOnce(
-      multiImageResponse([
-        { data: "AAAA" },
-        { data: "BBBB" },
-      ]),
-    );
-    admin.__mocks.generatedImageInsert
-      .mockResolvedValueOnce({ error: null })
-      .mockResolvedValueOnce({ error: new Error("second image insert failed") });
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.images).toEqual([
-      expect.objectContaining({ dataUrl: "data:image/png;base64,AAAA", variant: 1 }),
-      expect.objectContaining({ dataUrl: "data:image/png;base64,BBBB", variant: 1 }),
-    ]);
-    expect(body.warnings).toEqual([
-      "Saved 1/2 images to Google Drive. Download any unsaved images you want to keep.",
-    ]);
-    expect(admin.__mocks.generatedImageInsert).toHaveBeenCalledTimes(2);
-    expect(admin.__mocks.generationRunDelete).not.toHaveBeenCalled();
-  });
-
-  it("preserves current generation run metadata insert failure warning behavior", async () => {
-    admin.__mocks.generationRunInsert.mockResolvedValueOnce({ error: new Error("run insert failed") });
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual([
-      "Generated images are ready, but Kavero could not save the generation metadata.",
-    ]);
-    expect(mocks.uploadGoogleDriveFile).not.toHaveBeenCalled();
-    expect(admin.__mocks.generatedImageInsert).not.toHaveBeenCalled();
-  });
-
-  it("cleans up the generation run when zero generated images are saved", async () => {
-    admin.__mocks.generatedImageInsert.mockResolvedValueOnce({ error: new Error("insert failed") });
-
-    const response = await POST(request(validBody()));
-    const body = await json(response);
-
-    expect(response.status).toBe(200);
-    expect(body.warnings).toEqual(["Generated images could not be saved to Google Drive."]);
-    expect(admin.__mocks.generationRunDelete).toHaveBeenCalled();
-    expect(admin.__mocks.generationRunDeleteEqId).toHaveBeenCalledWith("id", expect.any(String));
-    expect(admin.__mocks.generationRunDeleteEqUser).toHaveBeenCalledWith("user_id", "user-1");
-  });
 });

@@ -32,6 +32,7 @@ export type LiteLlmImageGenerationResult = {
 };
 
 type GenerateLiteLlmImageInput = {
+  signal?: AbortSignal;
   config: Extract<ModelGatewayConfig, { status: "configured" }>;
   modelAlias: string;
   provider: ModelProviderId | null;
@@ -93,7 +94,7 @@ export async function generateLiteLlmImage(input: GenerateLiteLlmImageInput): Pr
     );
   }
 
-  const client = createLiteLlmClient({ config: input.config });
+  const client = createLiteLlmClient({ config: input.config, signal: input.signal });
   const body = input.transformRequestBody ? input.transformRequestBody(request.body) : request.body;
   const response = request.endpoint === "openai-generations"
     ? await client.generateImage(body, context)

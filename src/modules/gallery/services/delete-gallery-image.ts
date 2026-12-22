@@ -1,3 +1,4 @@
+import { prepareSaveDeletion } from "./prepare-save-deletion";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { deleteStorageObjects } from "@/modules/storage/dispatch/storage-object-dispatch";
 import { getRuntimeManagedStorageDispatchDependencies } from "@/modules/storage/managed/runtime";
@@ -32,6 +33,9 @@ export async function deleteGalleryImage(
     return { success: false, status: 404, error: "Not found" };
   }
 
+  const preparationError = await prepareSaveDeletion(userId, null, image.id, deleteDriveFiles);
+  if (preparationError) return { success: false, status: 409, error: preparationError };
+
   if (deleteDriveFiles) {
     const { googleDriveFileIds, managedObjectRefs, unsupportedRefs } =
       resolveGeneratedImageDeleteRefs(image);
@@ -39,11 +43,18 @@ export async function deleteGalleryImage(
       console.warn("Skipping unsupported gallery image storage refs during delete", unsupportedRefs);
     }
 
+    const driveAccountIds = [image].flatMap(item => {
+      return [item.storage_ref, item.metadata_storage_ref].flatMap(value => {
+        const ref = value as { providerId?: string; metadata?: { driveAccountId?: unknown } } | null;
+        return ref?.providerId === "google-drive" && typeof ref.metadata?.driveAccountId === "string" ? [ref.metadata.driveAccountId] : [];
+      });
+    });
     const driveDelete =
       googleDriveFileIds.length > 0
         ? await deleteGoogleDriveGeneratedImageFiles({
             userId,
             fileIds: googleDriveFileIds,
+            ...(driveAccountIds.length ? { driveAccountIds } : {}),
           })
         : null;
 
@@ -55,6 +66,7 @@ export async function deleteGalleryImage(
       };
     }
 
+    if (driveDelete && !driveDelete.success && driveDelete.reason === "account-mismatch") return { success: false, status: 409, error: "Connect the Google account that originally saved these files before deleting them." };
     if (driveDelete && !driveDelete.success) {
       console.error("Unable to delete gallery image files from Google Drive", driveDelete.failures);
       return {

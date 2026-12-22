@@ -11,6 +11,8 @@ import {
   listTemplates,
   updateDesign,
   updatePage,
+  savePageChanges,
+  saveDesignChanges,
 } from "./designs-repository";
 
 vi.mock("@/modules/canvas/persistence/editor-api", () => ({
@@ -24,6 +26,13 @@ beforeEach(() => {
 });
 
 describe("designs repository", () => {
+  it("requests small receipts while keeping the owner and expected version", async () => {
+    const input = { canvas_json: "{}", expected_updated_at: "2026-12-12T00:00:00.000Z" };
+    await savePageChanges("page-1", input, "owner");
+    await saveDesignChanges("design-1", input, "owner");
+    expect(apiMock).toHaveBeenCalledWith("PUT", "/api/pages/page-1", { ...input, return_receipt: true }, "owner");
+    expect(apiMock).toHaveBeenCalledWith("PUT", "/canvas/api/designs/design-1", { ...input, return_receipt: true }, "owner");
+  });
   it("preserves design and template list endpoints", async () => {
     await listDesigns();
     await listTemplates();

@@ -220,7 +220,7 @@ describe("canvas auto segment API", () => {
     );
     expect(fetch).toHaveBeenCalledWith(
       "https://www.googleapis.com/drive/v3/files/ref-drive-file?alt=media",
-      { headers: { Authorization: "Bearer drive-token" } },
+      { headers: { Authorization: "Bearer drive-token" }, signal: expect.any(AbortSignal) },
     );
     expect(body.categories[0]).toMatchObject({
       key: "products",
@@ -627,7 +627,7 @@ describe("canvas auto segment API", () => {
     expect(response.status).toBe(200);
     expect(fetch).toHaveBeenCalledWith(
       "https://www.googleapis.com/drive/v3/files/drive-1?alt=media",
-      { headers: { Authorization: "Bearer drive-token" } },
+      { headers: { Authorization: "Bearer drive-token" }, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -642,7 +642,7 @@ describe("canvas auto segment API", () => {
     expect(response.status).toBe(200);
     expect(fetch).toHaveBeenCalledWith(
       "https://www.googleapis.com/drive/v3/files/drive-1?alt=media",
-      { headers: { Authorization: "Bearer drive-token" } },
+      { headers: { Authorization: "Bearer drive-token" }, signal: expect.any(AbortSignal) },
     );
   });
 

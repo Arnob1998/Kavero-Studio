@@ -1,3 +1,5 @@
+import { getGoogleDriveAccountId } from "@/lib/google-drive-account";
+vi.mock("@/lib/google-drive-account", () => ({ getGoogleDriveAccountId: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   deleteGoogleDriveGeneratedImageFiles,
@@ -59,6 +61,12 @@ describe("Google Drive generated image storage", () => {
     vi.clearAllMocks();
   });
 
+  it("does not delete an account-bound generated file through a different Google account", async () => {
+    mockGetGoogleDriveAccessTokenForUser.mockResolvedValueOnce("current-token");
+    vi.mocked(getGoogleDriveAccountId).mockResolvedValueOnce("different-account");
+    expect(await deleteGoogleDriveGeneratedImageFiles({ userId: "owner", fileIds: ["original-file"], driveAccountIds: ["original-account"] })).toEqual({ success: false, reason: "account-mismatch" });
+    expect(mockDeleteGoogleDriveFile).not.toHaveBeenCalled();
+  });
   it("returns the current warning when no Drive connection exists", async () => {
     mockGetGoogleDriveConnection.mockResolvedValue(null);
 
@@ -178,6 +186,26 @@ describe("Google Drive generated image storage", () => {
         folderId: "folder-1",
       }),
     );
+  });
+
+  it.each([false, true])("cleans only the acknowledged image after a sidecar failure, cleanup failure=%s", async cleanupFails => {
+    mockUploadGoogleDriveFile.mockResolvedValueOnce({ id: "known-image" }).mockRejectedValueOnce(new Error("sidecar response lost"));
+    if (cleanupFails) mockDeleteGoogleDriveFile.mockRejectedValueOnce(new Error("delete response lost"));
+    else mockDeleteGoogleDriveFile.mockResolvedValueOnce(undefined);
+    const input = { storage: createReadyStorage(), fileBase: "file-base", dataUrl: "data:image/png;base64,aGVsbG8=", metadata: { prompt: "prompt", model: "model", modelLabel: "Model", settings: {}, variant: 1, generatedText: "", referenceImages: [], createdAt: "2026-12-12T00:00:00.000Z" } };
+    await expect(uploadGoogleDriveGeneratedImageWithMetadata(input)).rejects.toThrow("sidecar response lost");
+    expect(mockDeleteGoogleDriveFile).toHaveBeenCalledExactlyOnceWith("drive-token", "known-image");
+    expect(mockUploadGoogleDriveFile).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains each object's actual folder when the sidecar needs a replacement folder", async () => {
+    mockUploadGoogleDriveFile.mockResolvedValueOnce({ id: "original-image" }).mockRejectedValueOnce(new GoogleDriveApiError("missing", 404)).mockResolvedValueOnce({ id: "replacement-sidecar" });
+    mockCreateGoogleDriveFolder.mockResolvedValueOnce({ id: "replacement-folder" });
+    mockUpdateGoogleDriveFolder.mockResolvedValueOnce(undefined);
+    const result = await uploadGoogleDriveGeneratedImageWithMetadata({ storage: createReadyStorage(), fileBase: "file-base", dataUrl: "data:image/png;base64,aGVsbG8=", metadata: { prompt: "prompt", model: "model", modelLabel: "Model", settings: {}, variant: 1, generatedText: "", referenceImages: [], createdAt: "2026-12-12T00:00:00.000Z" } });
+    expect(result?.imageObject.ref.metadata?.folderId).toBe("folder-1");
+    expect(result?.metadataObject.ref.metadata?.folderId).toBe("replacement-folder");
+    expect(mockDeleteGoogleDriveFile).not.toHaveBeenCalled();
   });
 
   it("recovers a missing generated images folder and retries upload in the replacement folder", async () => {
