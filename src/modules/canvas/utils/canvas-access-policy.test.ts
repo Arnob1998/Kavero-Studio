@@ -9,9 +9,9 @@ describe("canvas client access policy", () => {
     expect(decision(status({ authenticated: false })).allowed).toBe(false);
     expect(decision(status({ authenticated: true, driveConnected: false }))).toMatchObject({
       allowed: false,
-      title: "Connect Google Drive",
-      actionHref: "/api/google-drive/connect?next=/canvas",
-      actionLabel: "Connect Drive",
+      title: "Connect storage",
+      actionHref: "/settings/storage?next=%2Fcanvas",
+      actionLabel: "Connect storage",
     });
     expect(decision(status({ authenticated: true, driveConnected: true }))).toMatchObject({
       allowed: true,
@@ -29,9 +29,9 @@ describe("canvas client access policy", () => {
       ),
     ).toMatchObject({
       allowed: false,
-      title: "Reconnect Google Drive",
-      actionHref: "/api/google-drive/connect?next=/canvas",
-      actionLabel: "Reconnect Drive",
+      title: "Reconnect storage",
+      actionHref: "/settings/storage?next=%2Fcanvas",
+      actionLabel: "Reconnect storage",
     });
   });
 
@@ -76,7 +76,7 @@ describe("canvas client access policy", () => {
       ),
     ).toMatchObject({
       allowed: false,
-      title: "Connect Google Drive",
+      title: "Connect storage",
     });
     expect(
       decision(
@@ -88,7 +88,7 @@ describe("canvas client access policy", () => {
       ),
     ).toMatchObject({
       allowed: false,
-      title: "Connect Google Drive",
+      title: "Connect storage",
     });
   });
 });

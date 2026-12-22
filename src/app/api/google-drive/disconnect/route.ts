@@ -3,7 +3,11 @@ import { getGoogleDriveRefreshToken, revokeGoogleOAuthToken } from "@/lib/google
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
-export async function POST() {
+export async function POST(request?: Request) {
+  if (request) {
+    const origin = process.env.NODE_ENV === "development" ? new URL(request.url).origin : process.env.NEXT_PUBLIC_SITE_URL || new URL(request.url).origin;
+    if (request.headers.get("origin") !== new URL(origin).origin) return NextResponse.json({ error: "Disconnect storage from Kavero." }, { status: 403 });
+  }
   const supabase = await createClient();
   const {
     data: { user },

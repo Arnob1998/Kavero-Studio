@@ -29,7 +29,7 @@ describe("SettingsPage", () => {
 
     await renderSettingsPage();
 
-    expect(screen.getByText("Drive")).toBeInTheDocument();
+    expect(screen.getAllByText("Storage", { selector: "p" }).length).toBeGreaterThan(0);
     expect(screen.getByText("Connected storage")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Connect storage/i })).toHaveAttribute(
       "href",
@@ -67,7 +67,7 @@ describe("SettingsPage", () => {
 
     await renderSettingsPage();
 
-    expect(screen.getByText("Drive")).toBeInTheDocument();
+    expect(screen.getAllByText("Storage", { selector: "p" }).length).toBeGreaterThan(0);
     expect(screen.getByRole("link", { name: /Connect storage/i })).toBeInTheDocument();
     expect(screen.queryByText("Managed storage")).not.toBeInTheDocument();
   });

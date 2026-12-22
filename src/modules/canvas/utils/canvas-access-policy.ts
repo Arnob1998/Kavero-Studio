@@ -47,9 +47,9 @@ export function getCanvasAccessPolicyDecision(
 
   return {
     allowed,
-    title: status.drive.reconnectRequired ? "Reconnect Google Drive" : "Connect Google Drive",
-    description: "Canvas stores images and assets in your Google Drive. Connect Drive to use the design editor.",
-    actionHref: "/api/google-drive/connect?next=/canvas",
-    actionLabel: status.drive.reconnectRequired ? "Reconnect Drive" : "Connect Drive",
+    title: status.drive.reconnectRequired ? "Reconnect storage" : "Connect storage",
+    description: "Connect storage to save images and design assets for your canvas.",
+    actionHref: "/settings/storage?next=%2Fcanvas",
+    actionLabel: status.drive.reconnectRequired ? "Reconnect storage" : "Connect storage",
   };
 }

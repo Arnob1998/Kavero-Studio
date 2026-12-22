@@ -8,11 +8,11 @@ describe("settings copy", () => {
     expect(copy.deploymentProfile).toBe("cloud");
     expect(copy.overviewDescription).toContain("connected storage");
     expect(copy.storageStat).toEqual({
-      value: "Drive",
+      value: "Storage",
       helper: "Connected storage",
     });
     expect(copy.storageQuickActionLabel).toBe("Connect storage");
-    expect(copy.storagePageDescription).toContain("Google Drive");
+    expect(copy.storagePageDescription).toContain("storage connections");
     expect(copy.storagePanel.summaryTitle).toBe("Gallery storage");
   });
 

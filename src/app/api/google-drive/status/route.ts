@@ -12,7 +12,7 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const [{ data: connection }, { count }] = await Promise.all([
+  const [connectionResult, countResult] = await Promise.all([
     supabase
       .from("user_drive_connections")
       .select("google_email, folder_id, folder_name, scope, status, folder_status, connected_at, updated_at")
@@ -24,6 +24,8 @@ export async function GET() {
       .select("id", { count: "exact", head: true })
       .eq("user_id", user.id),
   ]);
+  if (connectionResult.error || countResult.error) return NextResponse.json({ error: "We couldn’t check your storage connection." }, { status: 503, headers: { "Cache-Control": "private, no-store" } });
+  const { data: connection } = connectionResult, { count } = countResult;
   return NextResponse.json({
     connected: connection?.status === "active",
     reconnectRequired: connection?.status === "reconnect_required",
@@ -42,5 +44,5 @@ export async function GET() {
           updatedAt: connection.updated_at,
         }
       : null,
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }

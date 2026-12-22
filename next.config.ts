@@ -30,6 +30,7 @@ const nextConfig: NextConfig = {
         source: "/auth/:path*",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      { source: "/api/google-drive/:path*", headers: [{ key: "Referrer-Policy", value: "no-referrer" }] },
     ];
   },
 };

@@ -61,7 +61,7 @@
   --color-text-secondary: var(--kavero-text-secondary);
 }
 
-.auth-ui {
+.auth-ui, .storage-ui {
   --gradient-button-primary-default: linear-gradient(180deg, var(--color-accent-600), var(--color-accent-700));
   --gradient-button-primary-hover: linear-gradient(180deg, var(--color-accent-600), var(--color-accent-600));
   --gradient-button-primary-active: linear-gradient(180deg, var(--color-accent-700), var(--color-accent-800));

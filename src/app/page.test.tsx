@@ -8,13 +8,17 @@ import HomePage from "./page";
 import DashboardPage from "./dashboard/page";
 
 beforeEach(()=>vi.clearAllMocks());
-describe("Public Home and migrated Dashboard",()=>{
-  it("offers the real workspace and source without auth-dependent homepage content",async()=>{
+describe("Studio entry point and Dashboard",()=>{
+  it("opens the existing app launcher without the marketing landing page",async()=>{
     render(await HomePage());
-    expect(screen.getByRole("heading",{level:1})).toHaveTextContent("Design with AI. Keep control of your work.");
-    expect(screen.getAllByRole("link",{name:/Start designing free/})[0]).toHaveAttribute("href","/dashboard");
-    expect(screen.getByRole("link",{name:"View GitHub"})).toHaveAttribute("href","https://github.com/Arnob1998/Kavero-Studio");
+    expect(screen.getByRole("link",{name:"Apps"})).toHaveAttribute("href","/dashboard");
+    expect(screen.getByRole("link",{name:/Compose Images/})).toHaveAttribute("href","/canvas");
+    expect(screen.getAllByRole("link",{name:/Generate Images/})).not.toHaveLength(0);
+    expect(screen.queryByRole("link",{name:/Start designing free/})).not.toBeInTheDocument();
     expect(mocks.redirect).not.toHaveBeenCalled();
+  });
+  it("preserves authentication callbacks before opening the launcher",async()=>{
+    await expect(HomePage({searchParams:Promise.resolve({code:"auth-code",next:"/canvas"})})).rejects.toThrow("redirect:/auth/callback?code=auth-code&flow=signup&next=%2Fcanvas");
   });
   it.each(["apps","learn"])("preserves a legacy root tab bookmark: %s",async tab=>{
     await expect(HomePage({searchParams:Promise.resolve({tab})})).rejects.toThrow("redirect:/dashboard?tab="+tab);
