@@ -34,3 +34,12 @@ it('drops actionable details when the destination snapshot becomes unavailable',
   view.rerender(<RemoteModelCatalog ownerId={ownerId} computers={null}/>);
   expect(screen.queryByRole('button', { name: 'Check model compatibility' })).toBeNull(); expect(fetcher).not.toHaveBeenCalled();
 });
+
+it("does not move an open compatibility check to a replacement computer", () => {
+  const view = render(<RemoteModelCatalog ownerId={ownerId} computers={[computers[0]]}/>);
+  fireEvent.click(screen.getByRole("button", { name: "Check a model link" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Hugging Face model link" }), { target: { value: "https://huggingface.co/owner/model" } });
+  view.rerender(<RemoteModelCatalog ownerId={ownerId} computers={[computers[1]]}/>);
+  expect(screen.queryByRole("button", { name: "Check model compatibility" })).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+});

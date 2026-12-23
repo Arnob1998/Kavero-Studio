@@ -9,7 +9,7 @@ import {
 describe("runtime model credentials", () => {
   it("prepares gateway-env and user BYOK bodies without leaking caller credentials", () => {
     const callerBody = {
-      model: "kavero-chat-openai-gpt-5-6",
+      model: "kavero-chat-openai-gpt-5-6-sol",
       messages: [],
       api_key: "browser-secret",
       user_config: { api_key: "nested-browser-secret" },
@@ -21,7 +21,7 @@ describe("runtime model credentials", () => {
     );
     expect(gatewayEnv).toEqual({
       ok: true,
-      body: { model: "kavero-chat-openai-gpt-5-6", messages: [] },
+      body: { model: "kavero-chat-openai-gpt-5-6-sol", messages: [] },
       credentialSource: "gateway-env",
       monitoringModel: null,
     });
@@ -33,7 +33,7 @@ describe("runtime model credentials", () => {
     expect(userByok).toEqual({
       ok: true,
       body: {
-        model: "kavero-chat-openai-gpt-5-6",
+        model: "kavero-chat-openai-gpt-5-6-sol",
         messages: [],
         api_key: "server-key-012345678901234567890",
       },
@@ -164,7 +164,7 @@ describe("runtime model credentials", () => {
       credentialSource: null,
       code: "credential-load-failed",
       message: "secret store details",
-      modelAlias: "kavero-chat-openai-gpt-5-6",
+      modelAlias: "kavero-chat-openai-gpt-5-6-sol",
       slot: "chatOrchestration",
       provider: "openai",
       providerKeyId: "openai",
@@ -188,9 +188,23 @@ function resolution(
     status: "resolved",
     credentialSource,
     credentials,
-    modelAlias: "kavero-chat-openai-gpt-5-6",
+    modelAlias: "kavero-chat-openai-gpt-5-6-sol",
     slot: "chatOrchestration",
     provider: "openai",
     providerKeyId: "openai",
   } as ResolvedModelCredentials;
 }
+
+it("rejects image inputs on text-only routes before dispatch", () => {
+  const result = prepareLiteLlmRuntimeRequest({
+    messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,AA==" } }] }],
+  }, { ...resolution("gateway-env", null), modelAlias: "kavero-chat-groq-gpt-oss-20b", provider: "groq", providerKeyId: "groq" });
+  expect(result).toMatchObject({ ok: false, code: "unsupported-task" });
+});
+
+it("removes unsupported temperature from image judging without mutating the input", () => {
+  const body = { messages: [], temperature: 0.2 };
+  const result = prepareLiteLlmRuntimeRequest(body, { ...resolution("gateway-env", null), modelAlias: "kavero-chat-openai-gpt-6-3-astra" });
+  expect(result.ok && result.body).toEqual({ messages: [] });
+  expect(body.temperature).toBe(0.2);
+});

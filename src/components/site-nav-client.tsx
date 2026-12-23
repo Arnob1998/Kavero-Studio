@@ -6,7 +6,6 @@ import {
   KeyRound,
   LogOut,
   Settings,
-  WalletCards,
   ArrowUpRight,
 } from "lucide-react";
 import { BrandMark } from "@/components/brand";
@@ -30,8 +29,6 @@ const defaultNavItems = [
   { label: "Generate", href: "/generate" },
   { label: "Canvas", href: "/canvas" },
 ];
-
-const utilityItems = [{ label: "Pricing", href: "/pricing" }];
 
 const navItemClass =
   "relative flex h-8 min-w-[74px] items-center justify-center rounded-full px-3 text-[12px] font-semibold tracking-normal text-white/56 transition-colors hover:bg-white/[0.07] hover:text-white sm:min-w-[88px] sm:px-4";
@@ -144,18 +141,6 @@ export function SiteNavClient({
       </nav>
 
       <div className="fixed right-3 top-2 z-40 flex h-11 items-center gap-2 sm:right-4">
-        <div className="hidden items-center gap-1 md:flex">
-          {utilityItems.map((item) => (
-            <Link
-              key={item.label}
-            className="inline-flex h-9 items-center rounded-full px-3 text-[12px] font-medium text-white/58 transition hover:bg-white/[0.07] hover:text-white"
-            href={item.href}
-          >
-              {item.label}
-            </Link>
-          ))}
-        </div>
-
         {user ? (
           <UserMenu
             displayName={displayName}
@@ -230,12 +215,6 @@ function UserMenu({
           <Link href="/settings/models">
             <KeyRound size={15} />
             Model Hub
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href="/pricing">
-            <WalletCards size={15} />
-            Pricing
           </Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />

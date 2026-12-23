@@ -35,6 +35,11 @@ describe("canvas client access policy", () => {
     });
   });
 
+  it.each([true, false])("requires authentication for managed storage on cloud (authenticated %s)", authenticated => {
+    expect(decision({ ...status({ authenticated, deploymentProfile: "cloud", driveReconnectRequired: true }),
+      storage: { providerId: "kavero-managed" } }).allowed).toBe(authenticated);
+  });
+
   it("allows authenticated Local-first users without Drive", () => {
     expect(
       decision(

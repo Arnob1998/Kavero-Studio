@@ -106,6 +106,30 @@ describe("GenerationResultsWorkspace", () => {
     expect(screen.queryByRole("textbox", { name: "Describe the image edit" })).not.toBeInTheDocument();
   });
 
+  it("opens a variation draft without generating and returns to the results on Escape", async () => {
+    const edit = vi.fn();
+    render(<GenerationResultsWorkspace run={run} isGenerating={false} loadingPhrase="" error={null}
+      canvasOwner="owner" onStartNewPrompt={vi.fn()} onEditImage={edit} />);
+    expect(screen.getByRole("button", { name: "Open in Canvas · 2" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Create variation of image 2" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Describe the image edit" })).toHaveFocus());
+    expect(screen.getByAltText("Generated variation 2")).toBeVisible();
+    expect(edit).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Focus generated image 2" })).toBeInTheDocument();
+  });
+
+  it("keeps the selected image fixed while a variation is being generated", () => {
+    render(<GenerationResultsWorkspace run={run} isGenerating={false} loadingPhrase="" error={null}
+      onStartNewPrompt={vi.fn()} onEditImage={() => new Promise<void>(() => {})} />);
+    fireEvent.click(screen.getByRole("button", { name: "Focus generated image 1" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Change the light" } });
+    fireEvent.click(screen.getByRole("button", { name: "Edit image" }));
+    for (const name of ["Focus variation 2", "Collage", "New prompt"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+  });
+
   it("submits exactly the focused image with a prompt through the edit callback", async () => {
     const onEditImage = vi.fn(async () => undefined);
     render(
@@ -140,6 +164,7 @@ describe("GenerationResultsWorkspace", () => {
       />,
     );
 
+    expect(screen.queryByRole("button", { name: /Create variation of image/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Focus generated image 1" }));
     expect(screen.queryByRole("textbox", { name: "Describe the image edit" })).not.toBeInTheDocument();
     expect(screen.getByText("Iterative editing is not available for GPT Image 2.")).toBeInTheDocument();

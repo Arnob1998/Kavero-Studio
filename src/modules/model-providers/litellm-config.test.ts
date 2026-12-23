@@ -1,3 +1,4 @@
+import { modelCatalog } from "./catalog";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -16,6 +17,15 @@ describe("LiteLLM guarded dynamic routing config", () => {
     expect(launcher).toContain("kavero_auth.validate_configuration()");
   });
 
+  it("routes every static catalog alias to its intended provider model exactly once", () => {
+    const routes = [...config.matchAll(/- model_name: (\S+)\s+litellm_params:\s+model: (\S+)/g)]
+      .map(([, alias, model]) => [alias, model.replace(/^openai\//, "")]);
+    const expected = modelCatalog.filter((entry) => entry.provider !== "azure-openai")
+      .map((entry) => [entry.modelAlias, entry.model]);
+    expect(routes.sort()).toEqual(expected.sort());
+    expect(config).not.toMatch(/image-preview|llama-3\.1-8b-instant/);
+  });
+
   it("pins the verified LiteLLM image digest", () => {
     expect(compose).toContain(
       "docker.litellm.ai/berriai/litellm@sha256:e4b91a2de9367ab0987baaa767b2283390badd5a361357993de1a05f027edc22",
@@ -26,12 +36,12 @@ describe("LiteLLM guarded dynamic routing config", () => {
   it.each([
     ["kavero-chat-orchestration-default", "GEMINI_API_KEY"],
     ["kavero-image-generation-default", "GEMINI_API_KEY"],
-    ["kavero-chat-openai-gpt-5-6", "OPENAI_API_KEY"],
+    ["kavero-chat-openai-gpt-6-3-astra", "OPENAI_API_KEY"],
     ["kavero-chat-openai-gpt-5-6-sol", "OPENAI_API_KEY"],
     ["kavero-chat-openai-gpt-5-6-terra", "OPENAI_API_KEY"],
     ["kavero-chat-openai-gpt-5-6-luna", "OPENAI_API_KEY"],
     ["kavero-image-openai-gpt-image-2", "OPENAI_API_KEY"],
-    ["kavero-chat-groq-example", "GROQ_API_KEY"],
+    ["kavero-chat-groq-gpt-oss-20b", "GROQ_API_KEY"],
   ])("keeps env credentials and allows only api_key for %s", (alias, envKey) => {
     const block = modelBlock(alias);
     expect(block).toContain(`api_key: os.environ/${envKey}`);

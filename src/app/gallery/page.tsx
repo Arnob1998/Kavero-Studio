@@ -1,10 +1,12 @@
+import { StorageButton } from "@/app/settings/storage/storage-dialog";
+import { storageSettingsUrl } from "@/modules/storage/connection";
+import { userStorageProvider } from "@/modules/storage/preference";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft, ExternalLink, FolderLock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { brand } from "@/lib/brand";
-import { getDeploymentProfile, isLocalFirstDeploymentProfile } from "@/lib/deployment-profile";
 import { createClient } from "@/lib/supabase/server";
 
 import { GalleryShell } from "@/modules/gallery/components/gallery-shell";
@@ -32,13 +34,12 @@ export default async function GalleryPage({
 }) {
   const params = await searchParams;
   const selectedGenerationId = params?.generation;
-  const deploymentProfile = getDeploymentProfile();
-  const isLocalFirst = isLocalFirstDeploymentProfile(deploymentProfile);
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
+  const managed = userStorageProvider(user) === "kavero-managed";
   if (!user) {
     return (
       <GalleryShell>
@@ -52,22 +53,19 @@ export default async function GalleryPage({
     );
   }
 
-  const { connection, runs, generationCount, page, totalPages } = await getGalleryData(supabase, user.id, {
+  const query = new URLSearchParams();
+  if (params?.page) query.set("page", params.page);
+  if (selectedGenerationId) query.set("generation", selectedGenerationId);
+  const next = query.size ? "/gallery?" + query : "/gallery";
+  const history = await getGalleryData(supabase, user.id, {
     page: params?.page, generationId: selectedGenerationId,
-  });
-
-  if (!connection && !isLocalFirst) {
-    return (
-      <GalleryShell>
-        <EmptyState
-          title="Connect Google Drive"
-          description="Generations are saved to a scoped Drive folder before they appear here."
-          actionHref="/api/google-drive/connect?next=/gallery"
-          actionLabel="Connect Drive"
-        />
-      </GalleryShell>
-    );
-  }
+  }).catch(() => null);
+  if (!history) return <GalleryShell>
+    <EmptyState title="Couldn’t load Gallery history" description="Try loading your saved generations again." actionHref={next} actionLabel="Retry loading history" />
+  </GalleryShell>;
+  const { connection, runs, generationCount, page, totalPages, storageError } = history;
+  const reconnect = connection?.status === "reconnect_required" || connection?.folder_status === "missing";
+  const needsStorage = !storageError && (reconnect || (!managed && connection?.status !== "active"));
 
   const folders = getGalleryFolders(runs);
   const selectedFolder = selectedGenerationId
@@ -75,13 +73,9 @@ export default async function GalleryPage({
     : null;
   const visibleImages = selectedFolder?.images ?? [];
   const usedGenerations = generationCount ?? folders.length;
-  const storageLabel = isLocalFirst ? "Kavero storage" : connection?.folder_name;
-  const galleryDescription = isLocalFirst
-    ? "Generated images saved through Kavero storage."
-    : `Generated images saved to ${connection?.google_email ?? "your connected Google Drive"}.`;
-  const emptyDescription = isLocalFirst
-    ? "Generate an image and it will appear here from Kavero storage with its prompt and settings."
-    : "Generate an image after Drive is connected and it will appear here with its prompt and settings.";
+  const storageLabel = "Saved work";
+  const galleryDescription = "Browse saved images, prompts and settings.";
+  const emptyDescription = "Generate an image to see it here with its prompt and settings.";
 
   return (
     <GalleryShell>
@@ -127,16 +121,24 @@ export default async function GalleryPage({
           </div>
         </div>
         <Button asChild variant="secondary" className="h-11 rounded-xl">
-          <Link href="/settings/storage">
+          <Link href={storageSettingsUrl(next)}>
             Storage settings
             <ExternalLink size={15} />
           </Link>
         </Button>
       </div>
 
+      {storageError || needsStorage ? (
+        <div role="status" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-border-button-default bg-background-secondary-default p-4">
+          <p className="text-body-regular text-text-secondary">{storageError ? "Couldn’t check Google Drive. Your history is still available."
+            : reconnect ? "Reconnect the original Google account to access its files." : "Connect storage to save new images."}</p>
+          {storageError ? <a className="text-body-medium text-text-primary underline" href={next}>Retry storage check</a>
+            : <StorageButton next={next} reconnect={reconnect} label={reconnect ? "Reconnect storage" : "Connect storage"} />}
+        </div>
+      ) : null}
       {selectedGenerationId && !selectedFolder ? (
         <EmptyState title="Generation not found" description="This generation is unavailable or has been removed." actionHref="/gallery" actionLabel="Back to Gallery" />
-      ) : folders.length === 0 ? (
+      ) : folders.length === 0 && (storageError || needsStorage) ? null : folders.length === 0 ? (
         <EmptyState
           title="No saved generations yet"
           description={emptyDescription}

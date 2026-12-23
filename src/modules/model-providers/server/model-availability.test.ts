@@ -18,7 +18,7 @@ describe("model availability", () => {
       activeProviderKeyIds: new Set(["openai"]),
       env: {},
     });
-    expect(catalog.find((model) => model.modelAlias === "kavero-chat-openai-gpt-5-6")?.availability).toMatchObject({ active: true, source: "saved-key" });
+    expect(catalog.find((model) => model.modelAlias === "kavero-chat-openai-gpt-5-6-sol")?.availability).toMatchObject({ active: true, source: "saved-key" });
     expect(catalog.find((model) => model.modelAlias === "kavero-image-generation-default")?.availability).toMatchObject({ active: false, reason: "credentials-required" });
   });
 
@@ -40,7 +40,7 @@ describe("model availability", () => {
       activeProviderKeyIds: new Set(),
       env: { OPENAI_API_KEY: "configured-openai-key" },
     });
-    expect(catalog.find((model) => model.modelAlias === "kavero-chat-openai-gpt-5-6")?.availability)
+    expect(catalog.find((model) => model.modelAlias === "kavero-chat-openai-gpt-5-6-sol")?.availability)
       .toMatchObject({ active: false, reason: "credentials-required" });
   });
 
@@ -127,4 +127,26 @@ describe("model availability", () => {
     expect(catalog.find((model) => model.modelAlias === "kavero-image-openai-gpt-image-2")?.availability)
       .toMatchObject({ active: false, reason: "gateway-unavailable" });
   });
+});
+
+it.each(["gpt-6.3-astra", null] as const)("does not inherit Azure planner eligibility from a different deployment (%s)", (azureChatBaseModel) => {
+  const catalog = getAvailableBrowserModelCatalog({
+    gateway: configuredGateway, credentialMode: "env-or-user", activeProviderKeyIds: new Set(["azure-openai"]),
+    azureChatBaseModel, env: {},
+  });
+  expect(catalog.find((model) => model.providerKeyId === "azure-openai")?.capabilities.sequencePlanner.eligible).toBe(false);
+});
+
+it.each(["env-only", "env-or-user", "user-required"] as const)("honors Docker gateway readiness only where allowed in %s", (credentialMode) => {
+  const catalog = getAvailableBrowserModelCatalog({
+    gateway: configuredGateway, credentialMode, activeProviderKeyIds: new Set(),
+    env: {
+      KAVERO_GATEWAY_OPENAI_CONFIGURED: "1", KAVERO_GATEWAY_GEMINI_CONFIGURED: "1",
+      KAVERO_GATEWAY_GROQ_CONFIGURED: "", KAVERO_GATEWAY_OLLAMA_CONFIGURED: "1",
+    },
+  });
+  for (const model of catalog) {
+    const expected = credentialMode !== "user-required" && ["gemini", "openai", "ollama"].includes(model.provider);
+    expect(model.availability.active, model.displayLabel).toBe(expected);
+  }
 });

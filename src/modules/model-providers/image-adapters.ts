@@ -58,6 +58,9 @@ export function createGeminiGenerateContentConfig({
   const capability = resolveImageModelCapabilities(model);
   if (!capability || capability.provider !== "gemini") throw new Error("Unknown Gemini image model.");
   const fixedResolution = capability.model === "gemini-2.5-flash-image";
+  const supportsMedium = capability.model.startsWith("gemini-nano-banana-");
+  const thinkingLevel = thinking === "deep" ? ThinkingLevel.HIGH
+    : supportsMedium && thinking === "balanced" ? ThinkingLevel.MEDIUM : ThinkingLevel.MINIMAL;
   const imageConfig =
     aspectRatio === "auto"
       ? fixedResolution
@@ -71,8 +74,8 @@ export function createGeminiGenerateContentConfig({
     responseModalities: ["Image"],
     imageConfig,
     thinkingConfig:
-      capability.model === "gemini-3.1-flash-image-preview"
-        ? { thinkingLevel: thinking === "deep" ? ThinkingLevel.HIGH : ThinkingLevel.MINIMAL }
+      supportsMedium || capability.model === "gemini-3.1-flash-image"
+        ? { thinkingLevel }
         : undefined,
   };
 }

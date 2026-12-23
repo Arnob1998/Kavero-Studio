@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Download, Images, Loader2, PanelLeftOpen, Plus, Send, X } from "lucide-react";
+import { Loader2, PanelLeftOpen, Plus, Send, X } from "lucide-react";
+import { RiDownloadLine, RiLayoutGridLine, RiSparklingLine } from "@remixicon/react";
+import { Button, ButtonLink } from "@/components/base/buttons/button";
+import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/scroll-fade";
+import { savedImageId } from "../persistence/history";
+import { CanvasAction, ResultDetails } from "./result-details";
+import { cx } from "@/utils/cx";
 import { brand } from "@/lib/brand";
 import { imageDownloadName } from "@/lib/image-export";
 import { DownloadImagesButton } from "./download-images-button";
@@ -46,110 +52,96 @@ function SourceContent({ prompt, images }: { prompt: string; images: ReferenceIm
 }
 
 function ResultCollage({
-  images,
-  focusedImage,
-  onFocus,
-  onClearFocus,
-  reserveComposerSpace,
+  run, images, focusedImage, onFocus, onClearFocus, editing, compact, owner, onVariation,
 }: {
+  run: GenerationRun;
   images: GeneratedImage[];
   focusedImage: GeneratedImage | null;
   onFocus: (image: GeneratedImage) => void;
   onClearFocus: () => void;
-  reserveComposerSpace: boolean;
+  editing: boolean;
+  compact?: boolean;
+  owner?: string | null;
+  onVariation?: (image: GeneratedImage) => void;
 }) {
+  const fade = useScrollFade();
   if (focusedImage) {
     return (
-      <div className={`grid h-full min-h-0 grid-rows-[minmax(0,1fr)_auto] px-4 pt-14 sm:px-6 ${reserveComposerSpace ? "pb-40" : "pb-4 sm:pb-6"}`}>
-        <div className="relative grid min-h-0 place-items-center">
-          <button
-            className="absolute left-0 top-0 z-10 inline-flex h-9 items-center gap-2 rounded-lg border border-white/[0.1] bg-black/58 px-3 text-[11px] font-bold text-white/70 backdrop-blur-xl transition hover:bg-white/[0.08] hover:text-white"
-            type="button"
-            onClick={onClearFocus}
-          >
-            <Images size={15} />
-            Collage
-          </button>
-          <a
-            className="absolute right-0 top-0 z-10 grid h-9 w-9 place-items-center rounded-lg border border-white/[0.1] bg-black/58 text-white/70 backdrop-blur-xl transition hover:bg-white/[0.08] hover:text-white"
-            href={focusedImage.dataUrl}
-            download={imageDownloadName(`${brand.slug}-${focusedImage.variant}`, focusedImage.mimeType)}
-            aria-label="Download focused image"
-          >
-            <Download size={16} />
-          </a>
+      <div className="grid h-full min-h-0 grid-rows-[minmax(0,1fr)_auto] gap-3 px-3 pt-14 pb-32">
+        <div className="flex min-h-0 min-w-0 items-center justify-center">
           <img
-            className="absolute inset-0 h-full w-full object-contain"
+            className="block max-h-full max-w-full rounded-xl shadow-2xl ring-2 ring-accent-500 ring-offset-2 ring-offset-background-full motion-safe:animate-in motion-safe:fade-in"
+            key={focusedImage.id}
             src={focusedImage.dataUrl}
             alt={`Generated variation ${focusedImage.variant}`}
           />
         </div>
-
-        {images.length > 1 ? (
-          <div className="mx-auto mt-3 flex max-w-full gap-2 overflow-x-auto rounded-xl border border-white/[0.08] bg-black/42 p-2 [scrollbar-color:rgb(255_255_255_/_0.24)_transparent]">
-            {images.map((image) => (
-              <button
-                key={image.id}
-                className={`h-14 w-20 shrink-0 overflow-hidden rounded-lg border transition ${
-                  image.id === focusedImage.id
-                    ? "border-white/72 opacity-100"
-                    : "border-white/[0.08] opacity-58 hover:opacity-100"
-                }`}
-                type="button"
-                aria-label={`Focus variation ${image.variant}`}
-                aria-pressed={image.id === focusedImage.id}
-                onClick={() => onFocus(image)}
-              >
-                <img className="h-full w-full object-cover" src={image.dataUrl} alt="" />
-              </button>
-            ))}
-          </div>
-        ) : null}
+        <div className="mx-auto flex max-w-full items-center gap-2 rounded-2xl border border-border-button-default bg-background-primary-default/80 p-1.5 shadow-lg backdrop-blur-xl">
+          <Button size="small" variant="secondary" leadingIcon={RiLayoutGridLine} aria-label="Collage"
+            disabled={editing} title="Back to results" onClick={onClearFocus} className="border-transparent bg-transparent shadow-none">
+            <span className="hidden sm:inline">Results</span>
+          </Button>
+          {images.length > 1 && (
+            <div className="flex min-w-0 gap-1.5 overflow-x-auto px-1 py-1">
+              {images.map(image => (
+                <Button key={image.id} variant="secondary" size="small"
+                  className={cx("size-9 shrink-0 overflow-hidden rounded-lg border-0 p-0 shadow-none [&>span]:px-0",
+                    image.id === focusedImage.id ? "ring-2 ring-accent-500" : "opacity-60 hover:opacity-100")}
+                  disabled={editing}
+                  aria-label={`Focus variation ${image.variant}`} aria-pressed={image.id === focusedImage.id}
+                  onClick={() => onFocus(image)}>
+                  <img className="size-9 object-cover" src={image.dataUrl} alt="" />
+                </Button>
+              ))}
+            </div>
+          )}
+          <ButtonLink variant="secondary" iconOnly size="small" leadingIcon={RiDownloadLine}
+            className="border-transparent bg-transparent shadow-none"
+            href={focusedImage.dataUrl} download={imageDownloadName(`${brand.slug}-${focusedImage.variant}`, focusedImage.mimeType)}
+            aria-label="Download focused image" title="Download" />
+        </div>
       </div>
     );
   }
 
-  const gridClass =
-    images.length === 1
-      ? "max-w-[980px] grid-cols-1"
-      : images.length === 2
-        ? "max-w-[1240px] grid-cols-1 sm:grid-cols-2"
-        : images.length <= 6
-          ? "max-w-[1480px] grid-cols-1 sm:grid-cols-2 xl:grid-cols-3"
-          : "max-w-[1560px] grid-cols-2 sm:grid-cols-3 xl:grid-cols-4";
-
   return (
-    <div className="h-full overflow-y-auto px-3 pb-5 pt-14 sm:px-5 [scrollbar-color:rgb(255_255_255_/_0.24)_transparent]">
-      <div className={`mx-auto grid min-h-full w-full content-center gap-2 ${gridClass}`}>
-        {images.map((image) => (
-          <div key={image.id} className="group relative min-h-0 overflow-hidden rounded-lg bg-black/18">
-            <button
-              className="block h-full w-full cursor-zoom-in p-0 transition hover:bg-white/[0.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-              type="button"
-              aria-label={`Focus generated image ${image.variant}`}
-              onClick={() => onFocus(image)}
-            >
-              <img
-                className="block max-h-[min(52svh,520px)] w-full object-contain shadow-[0_18px_50px_rgb(0_0_0_/_0.45)]"
-                src={image.dataUrl}
-                alt={`Generated variation ${image.variant}`}
-              />
-            </button>
-            <a
-              className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-lg border border-white/[0.12] bg-black/64 text-white/72 opacity-100 backdrop-blur-xl transition hover:bg-white/[0.1] hover:text-white sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
-              href={image.dataUrl}
-              download={imageDownloadName(`${brand.slug}-${image.variant}`, image.mimeType)}
-              aria-label={`Download generated image ${image.variant}`}
-            >
-              <Download size={16} />
-            </a>
+    <div className="relative h-full pt-12">
+      <div className="relative h-full">
+        <div onScroll={fade.onScroll} className="h-full snap-x snap-mandatory overflow-x-auto overflow-y-hidden sm:snap-none sm:overflow-x-hidden sm:overflow-y-auto">
+          <div className="flex min-h-full w-max min-w-full content-center items-center justify-center gap-4 p-3 sm:w-full sm:flex-wrap sm:gap-6">
+            {images.map(image => (
+              <div key={image.id} className={cx("group relative flex min-w-32 max-w-[min(72vw,100%)] justify-center shrink-0 snap-center sm:max-w-full sm:shrink",
+                images.length === 2 && "sm:max-w-[calc(50%-0.75rem)]",
+                images.length >= 3 && "sm:max-w-[calc(33.333%-1rem)]",
+                images.length > 6 && "xl:max-w-[calc(25%-1.125rem)]")}>
+                <Button variant="secondary" onClick={() => onFocus(image)}
+                  aria-label={`Focus generated image ${image.variant}`}
+                  className="block h-auto max-w-full cursor-zoom-in rounded-xl border-0 bg-transparent p-0 shadow-2xl transition-shadow hover:bg-transparent hover:ring-1 hover:ring-accent-400 focus-visible:ring-2 focus-visible:ring-border-focus-ring [&>span]:block [&>span]:px-0">
+                  <img
+                    className={cx("block h-auto max-w-full rounded-xl",
+                      compact ? "max-h-[clamp(15rem,100svh-36rem,47rem)] min-[920px]:max-h-[clamp(15rem,100svh-31rem,47rem)]" : "max-h-[min(62svh,720px)]")}
+                    src={image.dataUrl} alt={`Generated variation ${image.variant}`} />
+                </Button>
+                <div role="group" aria-label={`Actions for image ${image.variant}`}
+                  className="absolute start-1/2 bottom-2 -translate-x-1/2 rtl:translate-x-1/2 flex w-fit items-center justify-center gap-0.5 rounded-xl border border-border-button-default bg-background-primary-default/85 p-1 shadow-lg backdrop-blur-xl transition duration-150 pointer-fine:pointer-events-none pointer-fine:translate-y-1 pointer-fine:opacity-0 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 has-[[role=alert]]:opacity-100 has-[[role=alert]]:pointer-events-auto">
+                  {onVariation && <Button variant="secondary" iconOnly size="small" leadingIcon={RiSparklingLine}
+                    className="border-transparent bg-transparent shadow-none" onClick={() => onVariation(image)}
+                    aria-label={`Create variation of image ${image.variant}`} title="Create variation" />}
+                  <CanvasAction key={owner} compact image={image} owner={owner} galleryId={savedImageId(run, image)} />
+                  <ButtonLink variant="secondary" size="small" iconOnly leadingIcon={RiDownloadLine}
+                    className="border-transparent bg-transparent shadow-none"
+                    href={image.dataUrl} download={imageDownloadName(`${brand.slug}-${image.variant}`, image.mimeType)}
+                    aria-label={`Download generated image ${image.variant}`} title="Download" />
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
+        </div>
+        <ScrollFade progress={fade.progress} surfaceClassName="from-background-full" />
       </div>
     </div>
   );
 }
-
 export function GenerationResultsWorkspace({
   run,
   isGenerating,
@@ -159,10 +151,14 @@ export function GenerationResultsWorkspace({
   actionsSlot,
   sourcePrompt,
   canStartNew = true,
+  allowVariations = true,
   onStartNewPrompt,
   onEditImage,
   iterationRuns = [],
   onSelectRun,
+  canvasOwner,
+  onInspect,
+  withComposer,
   requestedFocusedImageId = null,
 }: {
   run: GenerationRun | null;
@@ -173,10 +169,14 @@ export function GenerationResultsWorkspace({
   actionsSlot?: ReactNode;
   sourcePrompt?: string;
   canStartNew?: boolean;
+  allowVariations?: boolean;
   onStartNewPrompt: () => void;
   onEditImage: (image: GeneratedImage, prompt: string) => Promise<void>;
   iterationRuns?: GenerationRun[];
   onSelectRun?: (run: GenerationRun) => void;
+  onInspect?: (inspecting: boolean) => void;
+  withComposer?: boolean;
+  canvasOwner?: string | null;
   requestedFocusedImageId?: string | null;
 }) {
   const [focusedImageId, setFocusedImageId] = useState<string | null>(null);
@@ -184,14 +184,33 @@ export function GenerationResultsWorkspace({
   const [editPrompt, setEditPrompt] = useState("");
   const [isEditing, setIsEditing] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const editField = useRef<HTMLTextAreaElement>(null);
   const sourceButtonRef = useRef<HTMLButtonElement>(null);
   const focusedImage = run?.images.find((image) => image.id === focusedImageId) ?? null;
+  const warnings = run?.warnings.filter(warning =>
+    !run.saveRecovery?.outputs.length || !warning.startsWith("Some images have not been saved yet."));
+  const inspecting = Boolean(focusedImage || sourceOpen);
+  useEffect(() => {
+    onInspect?.(inspecting);
+    return () => onInspect?.(false);
+  }, [inspecting, onInspect]);
+
   const runModel = run
     ? getBrowserImageModelByAlias(run.model) ?? getBrowserImageModelByLegacyId(run.settings.model)
     : null;
-  const canEditFocusedImage = Boolean(
-    focusedImage && runModel?.provider === "gemini" && runModel.supportsReferenceEditing,
-  );
+  const editable = allowVariations && runModel?.provider === "gemini" && runModel.supportsReferenceEditing;
+  const canEditFocusedImage = focusedImage && editable;
+  const owner = canvasOwner && (!run?.ownerId || run.ownerId === canvasOwner)
+    && (!run?.saveRecovery || run.saveRecovery.ownerId === canvasOwner) ? canvasOwner : null;
+
+  useEffect(() => {
+    if (!focusedImage || sourceOpen || isEditing) return;
+    function leaveSelection(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) setFocusedImageId(null);
+    }
+    window.addEventListener("keydown", leaveSelection);
+    return () => window.removeEventListener("keydown", leaveSelection);
+  }, [focusedImage, sourceOpen, isEditing]);
 
   useEffect(() => {
     setFocusedImageId(
@@ -230,16 +249,16 @@ export function GenerationResultsWorkspace({
   }, [sourceOpen]);
 
   return (
-    <div className="w-full max-w-[1680px] pb-24">
-      <div className="relative h-[min(76svh,880px)] min-h-[460px] overflow-hidden rounded-xl border border-white/[0.1] bg-[#0b0b0b] shadow-[0_28px_110px_rgb(0_0_0_/_0.58),inset_0_1px_0_rgb(255_255_255_/_0.07)]">
-        <div className="absolute left-4 top-4 z-20 rounded-md border border-white/[0.1] bg-black/62 px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.08em] text-white/68">
-          {focusedImage ? `Variation ${focusedImage.variant}` : "Generated"}
-        </div>
-        <div className="absolute right-3 top-3 z-30 flex items-center gap-1 rounded-lg border border-white/[0.08] bg-black/54 p-1 backdrop-blur-xl">
+    <div className={cx("mx-auto w-full", withComposer && !inspecting ? "max-w-[1040px]" : "max-w-[1680px]")}>
+      <div className={cx("grid min-w-0 items-start gap-3", focusedImage && "lg:grid-cols-[minmax(0,1fr)_17rem]")}>
+      <div className={cx("relative min-w-0",
+        withComposer && !inspecting ? "h-[clamp(20rem,100svh-31rem,52rem)] min-[920px]:h-[clamp(20rem,100svh-26rem,52rem)]" : "h-[min(76svh,880px)] min-h-[460px]")}>
+        <div className="absolute inset-x-0 top-0 z-30 mx-auto flex w-fit items-center gap-1 rounded-2xl border border-border-button-default bg-background-primary-default/70 p-1 shadow-md backdrop-blur-2xl">
           {!isGenerating && run && run.images.length > 1 ? (
             <DownloadImagesButton images={run.images.map((image) => ({ ...image, name: `${brand.slug}-${image.variant}` }))} name={`${brand.slug}-images`} />
           ) : null}
           <button
+            aria-label="Source"
             ref={sourceButtonRef}
             className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-[10px] font-black uppercase tracking-[0.06em] text-white/62 transition hover:bg-white/[0.08] hover:text-white"
             type="button"
@@ -253,7 +272,8 @@ export function GenerationResultsWorkspace({
           <button
             className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-[10px] font-black uppercase tracking-[0.06em] text-white/62 transition hover:bg-white/[0.08] hover:text-white"
             type="button"
-            disabled={isGenerating || !canStartNew}
+            aria-label="New prompt"
+            disabled={isGenerating || isEditing || !canStartNew}
             onClick={onStartNewPrompt}
           >
             <Plus size={15} />
@@ -274,11 +294,24 @@ export function GenerationResultsWorkspace({
           </div>
         ) : run?.images.length ? (
           <ResultCollage
+            key={run.id}
+            run={run}
+            editing={isEditing}
             images={run.images}
             focusedImage={focusedImage}
-            onFocus={(image) => setFocusedImageId(image.id)}
-            onClearFocus={() => setFocusedImageId(null)}
-            reserveComposerSpace={Boolean(focusedImage)}
+            onFocus={(image) => {
+              if (isEditing || image.id === focusedImageId) return;
+              setEditError(null);
+              setEditPrompt("");
+              setFocusedImageId(image.id);
+            }}
+            onClearFocus={() => { if (!isEditing) setFocusedImageId(null); }}
+            owner={owner}
+            onVariation={editable ? image => {
+              setFocusedImageId(image.id);
+              window.requestAnimationFrame(() => editField.current?.focus());
+            } : undefined}
+            compact={withComposer}
           />
         ) : (
           <div className="grid h-full place-items-center text-[13px] font-semibold text-white/46">Waiting for output</div>
@@ -299,6 +332,7 @@ export function GenerationResultsWorkspace({
                   <label className="min-w-0 flex-1 text-left">
                     <span className="sr-only">Describe the image edit</span>
                     <textarea
+                      ref={editField}
                       className="block max-h-28 min-h-12 w-full resize-none bg-transparent px-3 py-2 text-[13px] font-semibold leading-5 text-white outline-none placeholder:text-white/42"
                       value={editPrompt}
                       placeholder="Describe what to change..."
@@ -331,6 +365,7 @@ export function GenerationResultsWorkspace({
                     type="button"
                     aria-label={`Open iteration ${index + 1}`}
                     aria-current={iteration.id === run?.id ? "step" : undefined}
+                    disabled={isEditing}
                     onClick={() => onSelectRun?.(iteration)}
                   >
                     {index === 0 ? "Original" : `Edit ${index}`}
@@ -380,9 +415,14 @@ export function GenerationResultsWorkspace({
         ) : null}
       </div>
 
+      {focusedImage && run && !isGenerating && !error && (
+        <ResultDetails key={JSON.stringify([run.id, focusedImage.id, owner])} image={focusedImage} run={run}
+          owner={owner} />
+      )}
+      </div>
       {actionsSlot}
-      {run?.warnings.length ? (
-        <p className="mt-3 text-left text-[11px] font-semibold leading-5 text-yellow-100/72">{run.warnings.join(" ")}</p>
+      {warnings?.length ? (
+        <p className="mt-3 text-left text-[11px] font-semibold leading-5 text-yellow-100/72">{warnings.join(" ")}</p>
       ) : null}
     </div>
   );

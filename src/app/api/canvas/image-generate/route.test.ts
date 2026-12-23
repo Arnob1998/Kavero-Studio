@@ -231,7 +231,7 @@ describe("canvas image generation API", () => {
   it("generates Azure GPT Image 2 canvas candidates through the independent image slot", async () => {
     configureGateway();
     mocks.getCanvasAdmin.mockReturnValue(adminWithPreferences({ modelProviders: {
-      chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+      chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
       imageGenerationModelAlias: "kavero-image-azure-gpt-image-2",
     } }));
     const credentials = {
@@ -266,7 +266,7 @@ describe("canvas image generation API", () => {
         api_version: "2024-02-01",
       } }] },
     });
-    expect(body).toMatchObject({ model: "kavero-image-azure-gpt-image-2", modelLabel: "Azure GPT Image 2" });
+    expect(body).toMatchObject({ model: "kavero-image-azure-gpt-image-2", modelLabel: "Azure OpenAI image deployment" });
     expect(body.images).toHaveLength(4);
   });
 

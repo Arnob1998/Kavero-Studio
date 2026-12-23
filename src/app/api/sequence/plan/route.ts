@@ -1,3 +1,4 @@
+import { supportsAzureSequencePlanner } from "@/modules/model-providers/catalog";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import type { GenerateContentConfig } from "@google/genai";
 import {
@@ -167,6 +168,9 @@ async function handleGateway(input: SequencePlanRequestInput, userId: string, pr
   const credentials = await resolveChatOrchestrationRuntimeCredentials({ userId, modelAlias });
   if (!credentials.ok) return createSafeRuntimeCredentialFailureResponse("Sequence planning", credentials);
   const policyModel = getResolvedChatPolicyModel(credentials, catalogEntry?.model);
+  if (catalogEntry?.provider === "azure-openai" && !supportsAzureSequencePlanner(policyModel)) {
+    return jsonError("This Azure deployment is not verified for Sequence. Choose a compatible planner.", 422);
+  }
   const content: Array<Record<string, unknown>> = [
     { type: "text", text: JSON.stringify(plannerTaskPayload(input), null, 2) },
     ...input.references.map((reference) => ({ type: "image_url", image_url: { url: reference.dataUrl } })),

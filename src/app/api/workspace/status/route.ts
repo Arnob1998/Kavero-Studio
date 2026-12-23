@@ -1,7 +1,7 @@
+import { userStorageProvider } from "@/modules/storage/preference";
 import { NextResponse } from "next/server";
 import {
   getDeploymentProfile,
-  isLocalFirstDeploymentProfile,
   type DeploymentProfile,
 } from "@/lib/deployment-profile";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -33,6 +33,7 @@ type WorkspaceStorageStatus = {
 };
 
 type WorkspaceStatusResponseInput = {
+  managed: boolean;
   deploymentProfile: DeploymentProfile;
   authenticated: boolean;
   hasGeminiKey: boolean;
@@ -47,10 +48,13 @@ export async function GET() {
     data: { user },
   } = await supabase.auth.getUser();
 
+  const provider = userStorageProvider(user);
+  const managed = provider === "kavero-managed" || provider === "unavailable";
   if (!user) {
     return NextResponse.json(
       buildWorkspaceStatusResponse({
         deploymentProfile,
+        managed,
         authenticated: false,
         hasGeminiKey: false,
         drive: {
@@ -92,13 +96,16 @@ export async function GET() {
     usage: { used },
   };
 
-  const managedStorageStatus = isLocalFirstDeploymentProfile(deploymentProfile)
-    ? await getLocalFirstManagedStorageStatus({ admin, userId: user.id })
+  const managedStorageStatus = provider === "unavailable"
+    ? { ready: false, warning: "Your selected storage is unavailable. Check Storage settings." }
+    : managed
+    ? await getManagedStorageStatus({ admin, userId: user.id })
     : null;
 
   return NextResponse.json(
     buildWorkspaceStatusResponse({
       deploymentProfile,
+      managed,
       authenticated: true,
       hasGeminiKey,
       drive,
@@ -107,9 +114,8 @@ export async function GET() {
   );
 }
 
-export function buildWorkspaceStatusResponse(input: WorkspaceStatusResponseInput) {
-  const localFirst = isLocalFirstDeploymentProfile(input.deploymentProfile);
-  const storage = localFirst
+function buildWorkspaceStatusResponse(input: WorkspaceStatusResponseInput) {
+  const storage = input.managed
     ? buildManagedStorageStatus(input.managedStorageStatus)
     : buildGoogleDriveStorageStatus(input.drive);
   const missing = buildWorkspaceMissingReasons({
@@ -117,7 +123,6 @@ export function buildWorkspaceStatusResponse(input: WorkspaceStatusResponseInput
     hasGeminiKey: input.hasGeminiKey,
     drive: input.drive,
     storage,
-    localFirst,
   });
 
   return {
@@ -133,7 +138,7 @@ export function buildWorkspaceStatusResponse(input: WorkspaceStatusResponseInput
   };
 }
 
-async function getLocalFirstManagedStorageStatus(input: { admin: unknown; userId: string }) {
+async function getManagedStorageStatus(input: { admin: unknown; userId: string }) {
   const resolved = resolveRuntimeManagedStorageBackend({
     admin: input.admin,
     env: process.env as ManagedStorageEnv,
@@ -189,7 +194,6 @@ function buildWorkspaceMissingReasons(input: {
   hasGeminiKey: boolean;
   drive: WorkspaceDriveStatus;
   storage: WorkspaceStorageStatus;
-  localFirst: boolean;
 }): WorkspaceMissingReason[] {
   const missing: WorkspaceMissingReason[] = [];
 
@@ -200,7 +204,7 @@ function buildWorkspaceMissingReasons(input: {
 
   if (!input.hasGeminiKey) missing.push("gemini-key");
 
-  if (input.localFirst) {
+  if (input.storage.providerId === "kavero-managed") {
     if (!input.storage.ready) missing.push("storage");
     return missing;
   }

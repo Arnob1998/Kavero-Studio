@@ -197,10 +197,10 @@ describe("canvas AI Local-first access", () => {
     expect(mocks.generateContent).not.toHaveBeenCalled();
   });
 
-  it("defaults invalid deployment profiles to Cloud and does not infer Local-first from storage envs", async () => {
+  it("keeps Drive as the default when only the managed backend is configured", async () => {
     vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "LOCAL-FIRST");
     vi.stubEnv("KAVERO_AUTH_MODE", "password");
-    vi.stubEnv("KAVERO_STORAGE_PROVIDER", "kavero-managed");
+    vi.stubEnv("KAVERO_STORAGE_PROVIDER", undefined);
     vi.stubEnv("KAVERO_MANAGED_STORAGE_BACKEND", "local-filesystem");
     vi.stubEnv("KAVERO_LOCAL_STORAGE_ROOT", "C:\\kavero-storage");
     mocks.createAdminClient.mockReturnValue(createCanvasAiAdmin({ plan: "free", driveStatus: null }));
@@ -213,8 +213,9 @@ describe("canvas AI Local-first access", () => {
     });
   });
 
-  it("keeps Gemini provider-key gates for Local-first Canvas AI routes", async () => {
-    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
+  it.each(["local-first", "cloud"])("keeps provider-key checks on managed Canvas AI routes on %s", async profile => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", profile);
+    vi.stubEnv("KAVERO_STORAGE_PROVIDER", "kavero-managed");
     mocks.getUserProviderApiKey.mockResolvedValue(null);
 
     const imageResponse = await imageGeneratePost(imageGenerateRequest());
@@ -475,6 +476,7 @@ function createCanvasAiAdmin({
   assetRow?: Record<string, unknown> | null;
 }) {
   return {
+    auth: { admin: { getUserById: async (id: string) => ({ data: { user: { id, app_metadata: {} } } }) } },
     from(table: string) {
       return createQuery(table, { plan, driveStatus, assetRow });
     },

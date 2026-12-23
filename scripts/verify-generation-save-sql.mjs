@@ -215,5 +215,56 @@ try {
   sql(`delete from auth.users where id='${other}';`);
   check(sql(`select count(*) from public.generation_submissions where owner_id='${other}'`),"0");
   check(sql(`select count(*) from public.generation_submission_variants where owner_id='${other}'`),"0");
-  console.log(`PASS ${checks} isolated save/submission SQL checks, including real dispatch races, immutable receipts, atomic publication, ownership and deletion tombstones.`);
+  // R2. Race independent transactions on the actual Gallery link triggers.
+  sql(`create table public.canvas_designs(id uuid primary key default gen_random_uuid(),user_id uuid references auth.users on delete cascade,canvas_json text);
+      create table public.canvas_pages(like public.canvas_designs including all);`);
+  for (const migration of ["202612220001_canvas_gallery_links","202612220002_generation_jobs","202612220003_generation_worker_health"]) {
+    sql(readFileSync("supabase/migrations/"+migration+".sql","utf8"));
+  }
+  const owner2=randomUUID(); sql(`insert into auth.users values('${owner2}')`);
+  const publish = () => {
+    const item = fixture();
+    register(item);
+    checkpoint(item,0,ready(item),"finish");
+    return item;
+  };
+  const scene = (item, table, user=owner) => `insert into public.${table}(user_id,canvas_json) values('${user}','{"src":"/api/gallery/images/${item.outputs[0].id}/content"}')`;
+  const remove = (item, whole) => `select count(*) from public.tombstone_generation_save('${owner}','${item.batch}',${whole ? "null" : literal(item.outputs[0].id)})`;
+  async function raceLink(winner, loser, conflict) {
+    let start;
+    const signal = new Promise(resolve => { start = resolve; });
+    const first = connection(`begin;${winner}; select 'locked'; select pg_sleep(0.45);commit;`,start);
+    await Promise.race([signal,first]);
+    await Promise.all([first,assert.rejects(connection(loser),conflict)]);
+    checks++;
+  }
+  for (const [table, whole] of [["canvas_designs",false],["canvas_pages",true]]) {
+    const kept = publish(), removed = publish();
+    rejects(scene(kept,table,owner2),/canvas-gallery-source-unavailable/);
+    await raceLink(scene(kept,table),remove(kept,whole),/gallery-image-used-in-canvas/);
+    check(state(kept),"saved");
+    await raceLink(remove(removed,whole),scene(removed,table),/canvas-gallery-source-unavailable/);
+    sql(remove(removed,whole)); // Interrupted cleanup is idempotent.
+    check(state(removed),"deleted");
+    rejects(scene(removed,table),/canvas-gallery-source-unavailable/);
+    check(sql(`select count(*) from public.${table} where user_id='${owner}'`),"1");
+  }
+  const departing=randomUUID(), neighbor=randomUUID();
+  sql(`insert into auth.users values('${departing}'),('${neighbor}');
+       insert into generation_worker_health values(true,now()) on conflict(singleton) do update set last_seen=now();`);
+  const enqueue = user => `select public.enqueue_generation_job('${user}','request','hash','fixture','{}')`;
+  sql(enqueue(departing));sql(enqueue(neighbor));
+  const inflight=fixture("google-drive",1,departing);
+  register(inflight);
+  const lease=ready(inflight);
+  sql(`delete from auth.users where id='${departing}'`);
+  for (const table of ["generation_jobs","generation_save_batches","generation_save_outputs"]) {
+    check(sql(`select count(*) from ${table} where owner_id='${departing}'`),"0");
+  }
+  rejects(registration(inflight),/foreign key|not-found|owner/i);
+  rejects(enqueue(departing),/foreign key|not-found|owner/i);
+  rejects(checkpointSQL(inflight,0,lease,"finish"),/not-found|lease|deleted/i);
+  check(sql(`select count(*) from generation_jobs where owner_id='${neighbor}' and state='queued'`),"1");
+  check(sql(`select count(*) from generated_images where user_id='${departing}'`),"0");
+  console.log(`PASS ${checks} isolated save/submission SQL checks, including real dispatch races, immutable receipts, atomic publication, Canvas link races, owner removal and late save rejection.`);
 } finally {if(created)docker(["rm","-f",name]);}

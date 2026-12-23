@@ -136,6 +136,9 @@ describe("Azure OpenAI signed dynamic routing", () => {
     });
     expect(JSON.stringify(result)).not.toContain("caller-key");
     expect(JSON.stringify(result)).not.toContain("caller-version");
-    expect(buildAzureOpenAiImageLiteLlmRequest({}, { ...imageCredentials, apiVersion: "2025-04-01-preview" })).toBeNull();
+    expect(buildAzureOpenAiImageLiteLlmRequest({}, { ...imageCredentials, apiVersion: "invalid" })).toBeNull();
+    expect(buildAzureOpenAiImageLiteLlmRequest({}, {
+      ...imageCredentials, apiVersion: "2025-04-01-preview", baseModel: "gpt-image-2.5-sunburst",
+    })).toMatchObject({ monitoringModel: "gpt-image-2.5-sunburst" });
   });
 });

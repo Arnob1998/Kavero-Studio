@@ -7,6 +7,7 @@ import {
 } from "@/modules/canvas/actions/canvas-tool-registry";
 import { isModelGatewayError } from "@/modules/model-providers";
 import {
+  DEFAULT_IMAGE_MODEL_LEGACY_ID,
   getImageModelCapabilitiesByLegacyModel,
   validateLegacyImageRequest,
 } from "@/modules/model-providers/image-capabilities";
@@ -188,7 +189,7 @@ const requestSchema = z.object({
     .object({
       enabled: z.boolean().default(true),
       modelAlias: z.string().trim().min(1).max(200),
-      model: z.string().trim().min(1).max(120).default("gemini-3.1-flash-image-preview"),
+      model: z.string().trim().min(1).max(120).default(DEFAULT_IMAGE_MODEL_LEGACY_ID),
       batchSize: z.union([z.literal(4), z.literal(8), z.literal(12), z.literal(16)]).default(4),
       thinking: z.enum(["fast", "balanced", "deep", "provider-managed"]).default("balanced"),
       aspectRatio: z.string().trim().min(1).max(24).default("auto"),

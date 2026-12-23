@@ -122,8 +122,11 @@ describe("/api/workspace/status", () => {
     expect(mocks.resolveRuntimeManagedStorageBackend).not.toHaveBeenCalled();
   });
 
-  it("defaults invalid or missing deployment profiles to Cloud without inferring from auth or storage envs", async () => {
+  it("defaults invalid deployment profiles to Cloud and honors the managed provider", async () => {
     process.env.KAVERO_DEPLOYMENT_PROFILE = "LOCAL-FIRST";
+    mocks.resolveRuntimeManagedStorageBackend.mockReturnValue({
+      ok: true, backend: { getStatus: async () => ({ ready: true }) },
+    });
     process.env.KAVERO_AUTH_MODE = "password";
     process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
     process.env.KAVERO_MANAGED_STORAGE_BACKEND = "local-filesystem";
@@ -140,16 +143,8 @@ describe("/api/workspace/status", () => {
     const body = await response.json();
 
     expect(body.deploymentProfile).toBe("cloud");
-    expect(body.workspace).toEqual({
-      ready: false,
-      missing: ["google-drive"],
-    });
-    expect(body.storage).toMatchObject({
-      providerId: "google-drive",
-      ready: false,
-      required: true,
-    });
-    expect(mocks.resolveRuntimeManagedStorageBackend).not.toHaveBeenCalled();
+    expect(body.workspace).toEqual({ ready: true, missing: [] });
+    expect(body.storage).toMatchObject({ providerId: "kavero-managed", ready: true, required: true });
   });
 
   it("allows Local-first readiness without active Google Drive when managed storage is ready", async () => {
@@ -230,8 +225,9 @@ describe("/api/workspace/status", () => {
     });
   });
 
-  it("reports Local-first managed storage readiness failures without requiring Drive", async () => {
-    process.env.KAVERO_DEPLOYMENT_PROFILE = "local-first";
+  it.each(["local-first", "cloud"])("reports managed storage failures without requiring Drive on %s", async profile => {
+    process.env.KAVERO_DEPLOYMENT_PROFILE = profile;
+    process.env.KAVERO_STORAGE_PROVIDER = "kavero-managed";
     mocks.resolveRuntimeManagedStorageBackend.mockReturnValue({
       ok: true,
       backend: {

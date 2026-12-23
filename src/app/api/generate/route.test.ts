@@ -817,11 +817,11 @@ describe("/api/generate POST", () => {
     });
     expect(body).toMatchObject({
       model: "kavero-image-azure-gpt-image-2",
-      modelLabel: "Azure GPT Image 2",
+      modelLabel: "Azure OpenAI image deployment",
     });
     expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({
       model: "kavero-image-azure-gpt-image-2",
-      modelLabel: "Azure GPT Image 2",
+      modelLabel: "Azure OpenAI image deployment",
     }));
   });
 
@@ -1177,7 +1177,7 @@ describe("/api/generate POST", () => {
     expect(response.status).toBe(200);
     expect(mocks.generateContent).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: "gemini-3-pro-image-preview",
+        model: "gemini-3-pro-image",
         config: expect.objectContaining({
           imageConfig: { aspectRatio: "16:9", imageSize: "2K" },
           thinkingConfig: undefined,
@@ -1186,11 +1186,11 @@ describe("/api/generate POST", () => {
     );
   });
 
-  it("sends thinking config only for gemini-3.1-flash-image-preview", async () => {
+  it("sends thinking config only for stable Gemini 3.1 Flash Image from saved preview IDs", async () => {
     await POST(request(validBody({ model: "gemini-3.1-flash-image-preview", thinking: "deep" })));
     expect(mocks.generateContent).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        model: "gemini-3.1-flash-image-preview",
+        model: "gemini-3.1-flash-image",
         config: expect.objectContaining({ thinkingConfig: { thinkingLevel: "HIGH" } }),
       }),
     );
@@ -1202,7 +1202,7 @@ describe("/api/generate POST", () => {
 
     expect(mocks.generateContent).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        model: "gemini-3-pro-image-preview",
+        model: "gemini-3-pro-image",
         config: expect.objectContaining({ thinkingConfig: undefined }),
       }),
     );

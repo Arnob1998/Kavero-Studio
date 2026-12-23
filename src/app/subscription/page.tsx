@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
 
 export default function SubscriptionPage() {
-  redirect("/settings");
+  redirect("/settings/models");
 }

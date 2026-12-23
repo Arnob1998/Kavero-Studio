@@ -51,10 +51,10 @@ async function callGenerate() {
   });
 }
 
-async function callOpenAiGenerate(overrides: { referenceImages?: Array<{ dataUrl: string; mimeType: string }> } = {}) {
+async function callOpenAiGenerate(overrides: { modelAlias?: string; referenceImages?: Array<{ dataUrl: string; mimeType: string }> } = {}) {
   return generateLiteLlmImage({
     config,
-    modelAlias: OPENAI_GPT_IMAGE_2_MODEL_ALIAS,
+    modelAlias: overrides.modelAlias ?? OPENAI_GPT_IMAGE_2_MODEL_ALIAS,
     provider: "openai",
     model: "gpt-image-2",
     prompt: "Create a clean product image.",
@@ -250,6 +250,15 @@ describe("generateLiteLlmImage", () => {
       ]),
       usage: { inputTokens: 7, outputTokens: 11, totalTokens: 18 },
     });
+  });
+
+  it.each(["flare", "sunburst"])("uses the selected %s alias even with legacy settings", async (variant) => {
+    const fetchImpl = vi.fn<LiteLlmFetch>(async () => jsonResponse({ data: [{ b64_json: "R0lGODlhAQABAIAAAAUEBA==" }] }));
+    vi.stubGlobal("fetch", fetchImpl);
+    const modelAlias = `kavero-image-openai-gpt-image-2-6-${variant}`;
+    const result = await callOpenAiGenerate({ modelAlias });
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)).model).toBe(modelAlias);
+    expect(result.warnings[0]?.toLowerCase()).toContain(variant);
   });
 
   it("rejects malformed or empty GPT Image 2 responses without leaking provider data", async () => {

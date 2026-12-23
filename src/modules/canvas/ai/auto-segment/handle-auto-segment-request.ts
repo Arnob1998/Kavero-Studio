@@ -38,7 +38,7 @@ import {
   resolveImageGenerationRuntimeCredentials,
 } from "@/modules/model-providers/server";
 import { createGeminiGenerateContentConfig } from "@/modules/model-providers/image-adapters";
-import { DEFAULT_IMAGE_MODEL_LEGACY_ID, getImageModelCapabilities, validateLegacyImageRequest, type SelectableLegacyImageModelId } from "@/modules/model-providers/image-capabilities";
+import { DEFAULT_IMAGE_MODEL_LEGACY_ID, getDirectGeminiImageModel, getImageModelCapabilities, validateLegacyImageRequest, type SelectableLegacyImageModelId } from "@/modules/model-providers/image-capabilities";
 
 const categoryKeys = ["background", "people", "products", "objects", "text_graphics", "other"] as const;
 type CategoryKey = (typeof categoryKeys)[number];
@@ -453,7 +453,7 @@ async function isolateSegmentWithDirectGemini({
   });
   try {
     const isolateResponse = await ai.models.generateContent({
-      model: input.model,
+      model: getDirectGeminiImageModel(input.model),
       contents: [
         {
           role: "user",

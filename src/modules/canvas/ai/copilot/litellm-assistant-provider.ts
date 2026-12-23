@@ -83,13 +83,13 @@ export function createLiteLlmCanvasAssistantProvider({
       );
       if (!prepared.ok) {
         throw createModelGatewayError(
-          "Canvas Copilot provider credentials are invalid.",
+          prepared.code === "unsupported-task" ? prepared.message : "Canvas Copilot provider credentials are invalid.",
           {
             provider: catalogEntry?.provider ?? null,
             model: catalogEntry?.model ?? null,
             modelAlias,
           },
-          "authentication_error",
+          prepared.code === "unsupported-task" ? "provider_error" : "authentication_error",
         );
       }
       const monitoringModel = prepared.monitoringModel ?? catalogEntry?.model ?? null;

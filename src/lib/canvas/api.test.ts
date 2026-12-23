@@ -41,6 +41,13 @@ describe("canvas access policy", () => {
     expect(admin.from).not.toHaveBeenCalledWith("user_metadata");
   });
 
+  it("uses managed storage even when an old Drive connection needs reconnecting", async () => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "cloud");
+    vi.stubEnv("KAVERO_STORAGE_PROVIDER", "kavero-managed");
+    mocks.createAdminClient.mockReturnValueOnce(adminClient("reconnect_required"));
+    expect((await requireCanvasAccess("user-1")).response).toBeNull();
+  });
+
   it("keeps the Cloud Drive connection requirement", async () => {
     mocks.createAdminClient.mockReturnValueOnce(adminClient(null));
 
@@ -87,7 +94,7 @@ describe("canvas access policy", () => {
     });
   });
 
-  it("defaults invalid profiles to Cloud and does not infer Local-first from storage envs", async () => {
+  it("keeps invalid profiles on Cloud while honoring explicitly managed storage", async () => {
     vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "LOCAL-FIRST");
     vi.stubEnv("KAVERO_STORAGE_PROVIDER", "kavero-managed");
     mocks.createAdminClient.mockReturnValueOnce(adminClient(null));
@@ -97,16 +104,15 @@ describe("canvas access policy", () => {
     expect(result.access).toMatchObject({
       deploymentProfile: "cloud",
       driveConnected: false,
-      allowed: false,
+      allowed: true,
     });
-    await expect(result.response?.json()).resolves.toEqual({
-      error: "Connect Google Drive to use Canvas.",
-    });
+    expect(result.response).toBeNull();
   });
 });
 
 function adminClient(driveStatus: string | null) {
   return {
+    auth: { admin: { getUserById: async (id: string) => ({ data: { user: { id, app_metadata: {} } } }) } },
     from: vi.fn((table: string) => {
       if (table !== "user_drive_connections") {
         throw new Error(`Unexpected table: ${table}`);

@@ -37,6 +37,10 @@ export async function GET(
     error,
   } = await supabase.auth.getUser();
 
+  const expectedOwner = _request.headers.get("x-kavero-generation-owner");
+  if (expectedOwner && expectedOwner !== user?.id) {
+    return NextResponse.json({ error: "Generation account changed." }, { status: 409 });
+  }
   if (error || !user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

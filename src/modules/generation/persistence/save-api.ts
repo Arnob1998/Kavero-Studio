@@ -1,3 +1,4 @@
+import { settleQueuedSave } from "../services/generation-queue";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -14,6 +15,7 @@ export async function generationSaveRequest(request: Request, imageId: string, w
     const admin = createAdminClient();
     const output = await loadSaveOutput(admin, user.id, imageId);
     if (!output) return reply("Save not found.", 404);
+    if (write && (output.state === "saved" || output.state === "deleted")) await settleQueuedSave(admin, user.id, output.batch_id);
     if (!write || output.state === "saved" || output.state === "deleted") return Response.json({ save: saveSummary(output) }, { status: output.state === "deleted" ? 410 : 200 });
     const max = Math.ceil(Number(output.size_bytes) / 3) * 4 + 256;
     const reader = request.body?.getReader();
@@ -36,6 +38,7 @@ export async function generationSaveRequest(request: Request, imageId: string, w
     const data = parsed.data.dataUrl.slice(prefix.length);
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 !== 0) return reply("Invalid image bytes.", 400);
     const result = await attemptGeneratedSave(admin, user.id, imageId, Buffer.from(data, "base64"));
+    if (result.save?.state === "saved" || result.save?.state === "deleted") await settleQueuedSave(admin, user.id, output.batch_id);
     return Response.json({ save: result.save, error: result.error }, { status: result.status });
   } catch { return reply("Save status is unavailable. Your image can still be downloaded. Try again shortly.", 503); }
 }

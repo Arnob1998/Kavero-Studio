@@ -1,3 +1,4 @@
+import { planStatus } from "@/modules/chatgpt/local";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -103,7 +104,7 @@ async function loadPreferences(supabase: Awaited<ReturnType<typeof createClient>
   return data?.preferences ?? {};
 }
 
-export async function GET() {
+export async function GET(request?: Request) {
   const context = await getAuthenticatedContext();
   if ("response" in context) return context.response;
 
@@ -113,7 +114,7 @@ export async function GET() {
       loadActiveProviderKeyIds(context.user.id),
     ]);
     const azureChatBaseModel = await loadSafeAzureChatBaseModel(context.user.id, activeProviderKeyIds);
-    return NextResponse.json(settingsPayload(preferences, activeProviderKeyIds, azureChatBaseModel));
+    return NextResponse.json({ ...settingsPayload(preferences, activeProviderKeyIds, azureChatBaseModel), chatgpt: await planStatus(request, context.user.id) });
   } catch {
     return NextResponse.json({ error: "Unable to load model-provider settings." }, { status: 500 });
   }
@@ -176,7 +177,7 @@ async function save(request: Request) {
       return NextResponse.json({ error: "Unable to save model-provider settings." }, { status: 500 });
     }
 
-    return NextResponse.json(settingsPayload(merged.preferences, activeProviderKeyIds, azureChatBaseModel));
+    return NextResponse.json({ ...settingsPayload(merged.preferences, activeProviderKeyIds, azureChatBaseModel), chatgpt: await planStatus(request, context.user.id) });
   } catch {
     return NextResponse.json({ error: "Unable to save model-provider settings." }, { status: 500 });
   }

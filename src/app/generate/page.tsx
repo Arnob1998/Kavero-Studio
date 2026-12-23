@@ -1,3 +1,4 @@
+import { queueEnabled } from "@/modules/generation/services/queue-config";
 import type { Metadata } from "next";
 import { brand } from "@/lib/brand";
 import { GeneratePage } from "@/modules/generation/components/generate-page";
@@ -15,5 +16,5 @@ export const metadata: Metadata = {
 export default async function Page() {
   const connectEnabled=connectWebsiteEnabled();
   const ownerId=connectEnabled?(await (await createClient()).auth.getUser()).data.user?.id:undefined;
-  return <GeneratePage localEnabled={localUIEnabled()} connectOwnerId={ownerId} />;
+  return <GeneratePage queueEnabled={queueEnabled()} localEnabled={localUIEnabled()} connectOwnerId={ownerId} />;
 }

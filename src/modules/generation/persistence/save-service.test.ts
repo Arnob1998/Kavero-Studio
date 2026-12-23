@@ -115,3 +115,26 @@ describe("durable generated-save service", () => {
   });
 
 });
+
+it("registers the original destination before an outage and retries there without redispatch", async () => {
+  const db = database();
+  const destination = { providerId: "google-drive", folderId: "first", driveAccountId: "owner-drive" } as const;
+  mocks.resolve.mockRejectedValueOnce(Error("disconnected")).mockResolvedValue({ destination });
+  const result = await persistDurableGeneratedImages({ ...input, destination });
+  expect(result.recovery?.outputs[0].state).toBe("failed");
+  expect(mocks.ensure).not.toHaveBeenCalled();
+  const id = result.recovery!.outputs[0].imageId;
+  const retry = await attemptGeneratedSave(db.admin, owner, id, Buffer.from([1,2,3]));
+  expect(retry.save?.state).toBe("saved");
+  expect(mocks.resolve.mock.calls.every(call => JSON.stringify(call[2]) === JSON.stringify(destination))).toBe(true);
+  expect(db.outputs.size).toBe(1);
+});
+
+it("does not send an unbound job to storage that was connected later", async () => {
+  const db = database();
+  const result = await persistDurableGeneratedImages({ ...input, destination: null });
+  expect(result.saved).toBe(0);
+  expect(result.warning).toBeTruthy();
+  expect(db.rpc).not.toHaveBeenCalled();
+  expect(mocks.resolve).not.toHaveBeenCalled();
+});

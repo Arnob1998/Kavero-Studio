@@ -73,3 +73,16 @@ it("does not deliver a paid request's late response to another account", async (
   await act(async () => { finish(Response.json({ images: [{ id: "private-a", variant: 1 }] })); await rejected; });
   expect(store.forget).not.toHaveBeenCalled();
 });
+
+it("forgets a confirmed no-worker rejection without retrying the POST", async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ details: { code: "generation-worker-offline" } }, { status: 503 }));
+  const hook = renderHook(() => useGenerationSubmissions("a", () => true, vi.fn()));
+  await act(async () => {
+    const result = await hook.result.current.submit(body, "generation", "a");
+    expect(result.response.status).toBe(503);
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(store.forget).toHaveBeenCalledWith("a", "original-id");
+  expect(hook.result.current.records).toEqual([]);
+  hook.unmount();
+});

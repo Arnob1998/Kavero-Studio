@@ -14,7 +14,7 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const [{ count }, { data: connection }] = await Promise.all([
+  const [{ count }, { data: connection, error: connectionError }] = await Promise.all([
     supabase
       .from("generation_runs")
       .select("id", { count: "exact", head: true })
@@ -27,6 +27,7 @@ export async function GET() {
       .maybeSingle(),
   ]);
 
+  if (connectionError) return NextResponse.json({ error: "Storage check unavailable" }, { status: 503 });
   const used = count ?? 0;
   if (!connection || connection.status === "revoked") {
     return NextResponse.json({

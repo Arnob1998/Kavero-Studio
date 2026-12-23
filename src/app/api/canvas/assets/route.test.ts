@@ -264,6 +264,16 @@ describe("canvas assets API", () => {
     setDefaultMocks();
   });
 
+  it("checks the expected account before accepting a Canvas upload", async () => {
+    const request = new Request("http://localhost/api/canvas/assets", {
+      method: "POST", headers: { "X-Kavero-Owner": "previous-owner" },
+    });
+    mocks.getCanvasUser.mockResolvedValueOnce(null);
+    expect((await POST(request)).status).toBe(401);
+    expect(mocks.getCanvasUser).toHaveBeenCalledWith(request);
+    expect(mocks.requireCanvasAccess).not.toHaveBeenCalled();
+  });
+
   it("writes legacy Google Drive fields and provider-neutral storage metadata on upload", async () => {
     const admin = setDefaultMocks();
 

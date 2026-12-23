@@ -1,3 +1,4 @@
+import { galleryImagePath } from "@/lib/canvas/gallery-link";
 import * as fabric from "fabric";
 import { normalizeRotationDegrees } from "@/modules/canvas/utils/rotation";
 
@@ -157,10 +158,10 @@ export interface SceneImageAssetSnapshot {
 
 export function normalizeCanvasAssetUrl(url: string | null | undefined) {
   if (!url) return null;
-  if (canvasAssetUrlPattern.test(url)) return url;
+  if (galleryImagePath.test(url) || canvasAssetUrlPattern.test(url)) return url;
   try {
     const parsed = new URL(url, "http://kavero.local");
-    return canvasAssetUrlPattern.test(parsed.pathname) ? parsed.pathname : null;
+    return galleryImagePath.test(parsed.pathname) || canvasAssetUrlPattern.test(parsed.pathname) ? parsed.pathname : null;
   } catch {
     return null;
   }

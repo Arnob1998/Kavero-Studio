@@ -47,6 +47,8 @@ export interface PresetReferenceImage {
 }
 
 export interface GeneratedImage {
+  galleryId?: string;
+  savedImageId?: string;
   id: string;
   dataUrl: string;
   mimeType: string;
@@ -57,6 +59,10 @@ export interface GeneratedImage {
 export type SettingKey = "model" | "count" | "thinking" | "aspect" | "quality" | "providerQuality" | "background";
 
 export interface GenerationRun {
+  historyId?: string;
+  previewOnly?: boolean;
+  referenceNames?: string[];
+  sequenceFrame?: boolean;
   ownerId?: string;
   saveRecovery?: GenerationSaveRecovery;
   id: string;
@@ -103,6 +109,7 @@ export type UploadStatus = "idle" | "uploading" | "success" | "error";
 export interface GenerateApiError {
   error?: string;
   details?: {
+    code?: string;
     fieldErrors?: Record<string, string[]>;
     formErrors?: string[];
   };
@@ -196,6 +203,7 @@ export type GateDialog = {
   description: string;
   confirmLabel: string;
   cancelLabel?: string;
+  cancelHref?: string;
   href?: string;
   variant?: "default" | "warning";
   icon?: "signin" | "model" | "drive" | "warning";

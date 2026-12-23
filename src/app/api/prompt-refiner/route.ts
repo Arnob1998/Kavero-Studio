@@ -1,3 +1,6 @@
+import { localOrigin } from "@/modules/chatgpt/local";
+import { PlanError } from "@/modules/chatgpt/connection";
+import { refineWithPlan } from "@/modules/chatgpt/refine";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import type { GenerateContentConfig } from "@google/genai";
 import { z } from "zod";
@@ -27,7 +30,7 @@ const PROMPT_REFINER_MODEL = process.env.PROMPT_REFINER_MODEL ?? "gemini-3.1-pro
 const MAX_REFINER_QUESTIONS = Number(process.env.PROMPT_REFINER_MAX_QUESTIONS ?? 3);
 
 const PROMPT_REFINER_TASK_PROMPT = "Refine an image generation prompt for Kavero's /generate route.";
-const PROMPT_REFINER_SYSTEM_PROMPT = `You are an agentic prompt refiner for an image generation UI that targets GPT Image (gpt-image-2) and Nano Banana / Gemini image models.
+const PROMPT_REFINER_SYSTEM_PROMPT = `You are an agentic prompt refiner for an image generation UI that targets GPT Image and Nano Banana / Gemini image models.
 Return one JSON object only.
 
 Workflow:
@@ -630,6 +633,25 @@ export async function POST(request: Request) {
 
   if (userError || !user) {
     return jsonError("Sign in to refine prompts.", 401);
+  }
+
+  // An explicit plan request must never fall through to an API-billed provider.
+  if (request.headers.has("x-kavero-chatgpt")) {
+    if (!localOrigin(request)) return jsonError("ChatGPT plan usage requires local Studio.", 403);
+    const selection = /^([\w-]{43})\/([\w.-]{1,120})$/.exec(request.headers.get("x-kavero-chatgpt") ?? "");
+    if (!selection) return jsonError("Select a ChatGPT model again.", 409);
+    const parsed = await parseRequestInput(request);
+    if (parsed.response) return parsed.response;
+    try {
+      const text = await refineWithPlan(user.id, selection[1], selection[2], PROMPT_REFINER_SYSTEM_PROMPT,
+        JSON.stringify(refinerTaskPayload(parsed.input)), parsed.references.map(({ source }) => source.dataUrl),
+        promptRefinerJsonSchema, request.signal);
+      const refined = refinerResponseSchema.safeParse(parseJsonObject(text));
+      if (!refined.success) return jsonError("ChatGPT returned an incomplete refinement. Try again.", 502);
+      return responseWithRefinedPayload(refined.data, selection[2], MAX_REFINER_QUESTIONS - parsed.input.answers.length);
+    } catch (error) {
+      return jsonError(error instanceof PlanError ? error.message : "ChatGPT could not complete the refinement. Try again.", 502);
+    }
   }
 
   const gatewayConfig = getModelGatewayConfig();

@@ -48,7 +48,9 @@ export function createNetworkModelGatewayError(error: unknown, context: ErrorCon
 
 export async function createHttpModelGatewayError(response: Response, context: ErrorContext = {}) {
   return createModelGatewayError(
-    `LiteLLM request failed with status ${response.status}.`,
+    response.status === 404 && context.modelAlias
+      ? "Model or endpoint unavailable. Check model access and ask the operator to refresh the LiteLLM configuration."
+      : `LiteLLM request failed with status ${response.status}.`,
     { ...context, status: response.status },
   );
 }

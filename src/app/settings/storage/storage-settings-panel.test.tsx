@@ -1,3 +1,7 @@
+vi.mock("./storage-actions", () => ({
+  storageOptions: vi.fn(async () => ({ drive: true, managed: false, current: "google-drive" })),
+  chooseStorage: vi.fn(),
+}));
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
@@ -14,10 +18,12 @@ it("offers a provider card with a generic connect action and safely starts autho
   expect(await screen.findByRole("radio", { name: "Google Drive" })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("button", { name: "Connect storage" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Connect storage" }));
+  expect(assign).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "Continue with Google" }));
   expect(fetch).toHaveBeenLastCalledWith("/api/google-drive/connect?next=%2Fcanvas", expect.objectContaining({ method: "POST" }));
   expect(assign).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?state=synthetic");
   expect(screen.getByRole("button", { name: "Connecting…" })).toBeDisabled();
-  fireEvent(window, new Event("pageshow")); expect(screen.getByRole("button", { name: "Connect storage" })).toBeEnabled();
+  fireEvent(window, new Event("pageshow")); expect(screen.getByRole("button", { name: "Continue with Google" })).toBeEnabled();
 });
 it("shows retry for a failed status check instead of claiming storage is disconnected", async () => {
   const user = userEvent.setup(); vi.mocked(fetch).mockResolvedValueOnce(Response.json({}, { status: 503 })).mockResolvedValueOnce(Response.json(connected));
@@ -38,12 +44,16 @@ it("redirects a connection failure to a branded result instead of an API JSON pa
   render(<StorageSettingsPanel next="//outside.invalid" />);
   await waitFor(() => expect(screen.getByRole("button", { name: "Connect storage" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Connect storage" }));
+  expect(assign).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "Continue with Google" }));
   expect(assign).toHaveBeenCalledWith("/settings/storage/connection-result?status=error&next=%2Fdashboard");
 });
 it("rejects an unexpected authorization host", async () => {
   const user = userEvent.setup(); vi.mocked(fetch).mockResolvedValueOnce(Response.json(empty)).mockResolvedValueOnce(Response.json({ authorizationUrl: "https://outside.invalid/" }));
   render(<StorageSettingsPanel />); await waitFor(() => expect(screen.getByRole("button", { name: "Connect storage" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Connect storage" }));
+  expect(assign).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "Continue with Google" }));
   expect(assign).toHaveBeenCalledWith("/settings/storage/connection-result?status=error&next=%2Fsettings%2Fstorage");
 });
 it("asks before disconnecting, handles a lost response, and offers a fresh status check", async () => {
@@ -59,4 +69,20 @@ it("shows managed workspace storage without accessing Drive routes", () => {
   render(<StorageSettingsPanel deploymentProfile="local-first" />);
   expect(fetch).not.toHaveBeenCalled(); expect(screen.getByRole("radio", { name: "Kavero Storage" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Connect storage" })).not.toBeInTheDocument();
+});
+
+it("keeps local storage selected until the owner confirms and never starts OAuth on cancel", async () => {
+  const user = userEvent.setup();
+  const actions = await import("./storage-actions");
+  vi.mocked(actions.storageOptions).mockResolvedValueOnce({
+    current: "kavero-managed", managed: true, drive: true, driveError: false, local: true,
+    localGeneration: false, folder: null, email: null, owner: "owner",
+  });
+  render(<StorageSettingsPanel managed chooser local />);
+  await user.click(screen.getByRole("button", { name: "Switch storage" }));
+  expect(await screen.findByRole("radio", { name: /Local storage/ })).toBeChecked();
+  await user.click(screen.getByRole("radio", { name: /Google Drive/ }));
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(actions.chooseStorage).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
 });

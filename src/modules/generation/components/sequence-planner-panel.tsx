@@ -54,6 +54,9 @@ export function SequencePlannerPanel({
   references,
   plannerLabel,
   plannerEligible,
+  planningBlocked = false,
+  approvalBlocked = false,
+  imageModelReady = true,
   callsUsed,
   onRequestPlan,
   onChangePlan,
@@ -74,6 +77,9 @@ export function SequencePlannerPanel({
   references: readonly SequencePlannerReferenceInput[];
   plannerLabel: string;
   plannerEligible: boolean;
+  planningBlocked?: boolean;
+  approvalBlocked?: boolean;
+  imageModelReady?: boolean;
   callsUsed: number;
   onRequestPlan: () => void;
   onChangePlan: (plan: SequencePlanDraft) => void;
@@ -91,13 +97,13 @@ export function SequencePlannerPanel({
   onRecover?: () => void;
 }) {
   const plan = state.status === "review" ? state.plan : null;
-  const canPlan = plannerEligible && callsUsed < SEQUENCE_PRODUCT_LIMITS.maximumPlannerCalls && state.status !== "loading";
+  const canPlan = !planningBlocked && plannerEligible && callsUsed < SEQUENCE_PRODUCT_LIMITS.maximumPlannerCalls && state.status !== "loading";
   const frozen = execution.status !== "idle" && execution.status !== "startup-error";
 
   return (
     <section
       aria-label="Sequence planner"
-      className="mx-auto mt-5 max-h-[calc(100svh-320px)] w-[min(940px,calc(100vw-32px))] overflow-y-auto rounded-2xl border border-white/[0.1] bg-black/48 p-4 text-left shadow-[0_28px_100px_rgb(0_0_0_/_0.56)] backdrop-blur-2xl [scrollbar-color:rgb(255_255_255_/_0.24)_transparent] sm:p-5"
+      className="mx-auto mt-5 max-h-[calc(100svh-320px)] w-full max-w-[940px] overflow-y-auto rounded-2xl border border-white/[0.1] bg-black/48 p-4 text-left shadow-[0_28px_100px_rgb(0_0_0_/_0.56)] backdrop-blur-2xl [scrollbar-color:rgb(255_255_255_/_0.24)_transparent] sm:p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.08] pb-4">
         <div>
@@ -142,18 +148,24 @@ export function SequencePlannerPanel({
       ) : null}
 
       {!plannerEligible ? (
-        <Notice tone="error">The selected chat model is not verified for sequence planning. Choose an eligible chat model in Settings.</Notice>
+        <Notice tone="error">The selected chat model is not verified for sequence planning. Choose a compatible Prompt assistant below or connect one in Settings.</Notice>
+      ) : !imageModelReady ? (
+        <Notice tone="error">Choose an active image model before planning.</Notice>
       ) : state.status === "loading" ? (
         <Notice><Loader2 className="animate-spin" size={14} /> Creating a structured plan for review…</Notice>
       ) : state.status === "error" ? (
         <Notice tone="error">{state.message}</Notice>
       ) : null}
 
+      {callsUsed >= SEQUENCE_PRODUCT_LIMITS.maximumPlannerCalls && state.status !== "loading" && !frozen ? (
+        <Notice>Planning limit reached. Use New sequence to start a fresh draft.</Notice>
+      ) : null}
       {plan ? (
         <PlanEditor
           plan={plan}
           references={references}
           approved={state.status === "review" && state.approved}
+          approvalBlocked={approvalBlocked || !plannerEligible || !imageModelReady}
           onChange={onChangePlan}
           onApprove={onApprove}
           execution={execution}
@@ -179,10 +191,11 @@ export function SequencePlannerPanel({
   );
 }
 
-function PlanEditor({ plan, references, approved, onChange, onApprove, execution, onExecute, onCancel, onResume, onRegenerate, onReplaceReference, onKeepPrevious, onRecover }: {
+function PlanEditor({ plan, references, approved, approvalBlocked, onChange, onApprove, execution, onExecute, onCancel, onResume, onRegenerate, onReplaceReference, onKeepPrevious, onRecover }: {
   plan: SequencePlanDraft;
   references: readonly SequencePlannerReferenceInput[];
   approved: boolean;
+  approvalBlocked: boolean;
   onChange: (plan: SequencePlanDraft) => void;
   onApprove: () => void;
   execution: SequenceExecutionViewState;
@@ -296,7 +309,7 @@ function PlanEditor({ plan, references, approved, onChange, onApprove, execution
         </button>
         <span className="flex items-center gap-3">
           <span className="text-[11px] font-bold text-white/48">{plan.frames.length} image calls after approval</span>
-          <button type="button" className={`inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[12px] font-extrabold transition ${approved ? "bg-emerald-500/18 text-emerald-100" : "bg-accent text-white hover:bg-accent-hover"}`} onClick={onApprove} disabled={approved || !isPlanReviewable(plan)}>
+          <button type="button" className={`inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[12px] font-extrabold transition ${approved ? "bg-emerald-500/18 text-emerald-100" : "bg-accent text-white hover:bg-accent-hover"}`} onClick={onApprove} disabled={approvalBlocked || approved || !isPlanReviewable(plan)}>
             <Check size={15} /> {approved ? "Plan approved" : "Approve plan"}
           </button>
         </span>
@@ -304,6 +317,7 @@ function PlanEditor({ plan, references, approved, onChange, onApprove, execution
       </fieldset>
       {approved ? (
         <ExecutionPanel
+          blocked={approvalBlocked}
           plan={plan}
           execution={execution}
           onExecute={onExecute}
@@ -319,7 +333,8 @@ function PlanEditor({ plan, references, approved, onChange, onApprove, execution
   );
 }
 
-function ExecutionPanel({ plan, execution, onExecute, onCancel, onResume, onRegenerate, onReplaceReference, onKeepPrevious, onRecover }: {
+function ExecutionPanel({ blocked, plan, execution, onExecute, onCancel, onResume, onRegenerate, onReplaceReference, onKeepPrevious, onRecover }: {
+  blocked: boolean;
   plan: SequencePlanDraft;
   execution: SequenceExecutionViewState;
   onExecute?: () => void;
@@ -333,7 +348,7 @@ function ExecutionPanel({ plan, execution, onExecute, onCancel, onResume, onRege
   if (execution.status === "idle" || execution.status === "startup-error") {
     return (
       <Notice tone={execution.status === "startup-error" ? "error" : "default"}>
-        <button type="button" className="inline-flex h-9 items-center gap-2 rounded-xl bg-accent px-3 text-[11px] font-extrabold text-white hover:bg-accent-hover" onClick={onExecute}>
+        <button type="button" className="inline-flex h-9 items-center gap-2 rounded-xl bg-accent px-3 text-[11px] font-extrabold text-white hover:bg-accent-hover" disabled={blocked} onClick={onExecute}>
           <Play size={14} /> {execution.status === "startup-error" ? "Try execution again" : "Generate sequence"}
         </button>
         {execution.status === "startup-error" ? execution.message : "Sequential execution saves every successful frame before continuing."}

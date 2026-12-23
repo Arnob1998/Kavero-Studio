@@ -11,8 +11,7 @@ import { saveCanvasDraft } from "@/modules/canvas/state/drafts";
 import { createClient } from "@/lib/supabase/client";
 import { LockKeyhole, Sparkles } from "lucide-react";
 import { canvasToolFailure, canvasToolSuccess, type CanvasToolName } from "@/modules/canvas/actions/canvas-tool-registry";
-import { getCanvasAccessPolicyDecision } from "@/modules/canvas/utils/canvas-access-policy";
-import type { DeploymentProfile } from "@/lib/deployment-profile";
+import { getCanvasAccessPolicyDecision, type CanvasAccessPolicyStatus } from "@/modules/canvas/utils/canvas-access-policy";
 import { SiteNav } from "@/components/site-nav";
 import { usePathname } from "next/navigation";
 import styles from "./canvas-app.module.css";
@@ -20,15 +19,6 @@ import styles from "./canvas-app.module.css";
 interface ClientAppProps {
   initialDesignId?: string | null;
 }
-
-type CanvasAccessStatus = {
-  authenticated: boolean;
-  deploymentProfile?: DeploymentProfile;
-  drive: {
-    connected: boolean;
-    reconnectRequired: boolean;
-  };
-};
 
 export function ClientApp({ initialDesignId = null }: ClientAppProps) {
   const pathname = usePathname();
@@ -125,7 +115,7 @@ function CanvasWorkspace({ initialDesignId = null, ownerId }: ClientAppProps & {
     width: canvasState.canvasWidth,
     height: canvasState.canvasHeight,
   };
-  const [accessStatus, setAccessStatus] = useState<CanvasAccessStatus | null>(null);
+  const [accessStatus, setAccessStatus] = useState<CanvasAccessPolicyStatus | null>(null);
   const accessDecision = accessStatus ? getCanvasAccessPolicyDecision(accessStatus) : null;
   const canvasAllowed = accessDecision?.allowed ?? false;
   const designState = useDesigns(
@@ -178,7 +168,7 @@ function CanvasWorkspace({ initialDesignId = null, ownerId }: ClientAppProps & {
       void fetch("/api/workspace/status")
       .then((response) => {
         if (!response.ok) throw new Error("Unable to check canvas access.");
-        return response.json() as Promise<CanvasAccessStatus>;
+        return response.json() as Promise<CanvasAccessPolicyStatus>;
       })
       .then((status) => {
         if (!cancelled && sequence === request) setAccessStatus(status);

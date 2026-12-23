@@ -72,6 +72,8 @@ describe("provider key registry", () => {
     expect(catalog.find((provider) => provider.id === "azure-openai-image")?.credentialFields
       .find((field) => field.id === "baseModel")?.options).toEqual([
         { value: "gpt-image-2", label: "GPT Image 2" },
+        { value: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare" },
+        { value: "gpt-image-2.5-sunburst", label: "GPT Image 2.5 Sunburst" },
       ]);
   });
 
@@ -107,7 +109,9 @@ describe("provider key registry", () => {
       baseModel: "gpt-image-2",
     };
     expect(parseProviderCredentials("azure-openai-image", valid)).toEqual(valid);
-    expect(parseProviderCredentials("azure-openai-image", { ...valid, apiVersion: "2025-04-01-preview" })).toBeNull();
+    expect(parseProviderCredentials("azure-openai-image", { ...valid, baseModel: "gpt-image-2.5-flare" })).toBeNull();
+    const flare = { ...valid, baseModel: "gpt-image-2.5-flare", apiVersion: "2025-04-01-preview" };
+    expect(parseProviderCredentials("azure-openai-image", flare)).toEqual(flare);
     expect(parseProviderCredentials("azure-openai-image", { ...valid, baseModel: "gpt-image-1" })).toBeNull();
     expect(parseProviderCredentials("azure-openai-image", { ...valid, deploymentName: "bad/name" })).toBeNull();
   });

@@ -43,6 +43,7 @@ export function useDesigns(
   const activePageIdRef = useRef<string | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const workspaceRef = useRef(0);
+  const pendingCreateRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<Promise<boolean> | null>(null);
   const operationRef = useRef(false);
   const dirtyRef = useRef(false);
@@ -88,7 +89,7 @@ export function useDesigns(
   }, [setDirty]);
 
   useEffect(() => {
-    designListEpochRef.current++;
+    const initialEpoch = ++designListEpochRef.current;
     loadingMoreDesignsRef.current = false;
     setLoadingMoreDesigns(false);
     setNextDesignCursor(null);
@@ -99,8 +100,15 @@ export function useDesigns(
     let cancelled = false;
     setLoading(true);
     void Promise.all([repository.listDesigns(), repository.listTemplates()])
-      .then(([d, t]) => { if (!cancelled) { setDesigns(d.designs.map(toDesignSummary)); setNextDesignCursor(d.nextCursor); setTemplates(t); } })
-      .catch(() => { if (!cancelled) reportError("Unable to load canvas data."); })
+      .then(([d, t]) => {
+        if (cancelled) return;
+        setTemplates(t);
+        if (initialEpoch === designListEpochRef.current) {
+          setDesigns(current => appendUniqueItems(current, d.designs.map(toDesignSummary)));
+          setNextDesignCursor(d.nextCursor);
+        }
+      })
+      .catch(() => { if (!cancelled && initialEpoch === designListEpochRef.current) reportError("Unable to load canvas data."); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => {
       cancelled = true;
@@ -110,7 +118,7 @@ export function useDesigns(
     };
   }, [enabled, repository, resetWorkspace, reportError]);
 
-  const loadDesignPage = useCallback(async (reset: boolean) => {
+  const loadDesignPage = useCallback(async (reset: boolean, recovering = false) => {
     if (!reset && (!nextDesignCursor || loadingMoreDesignsRef.current)) return;
     const epoch = reset ? ++designListEpochRef.current : designListEpochRef.current;
     loadingMoreDesignsRef.current = true;
@@ -120,14 +128,15 @@ export function useDesigns(
       if (epoch !== designListEpochRef.current) return;
       setDesigns((current) => reset ? page.designs.map(toDesignSummary) : appendUniqueItems(current, page.designs.map(toDesignSummary)));
       setNextDesignCursor(page.nextCursor);
+      return true;
     } catch (error) {
-      if (epoch === designListEpochRef.current) reportError(error instanceof Error ? error.message : "Unable to load more designs.");
+      if (!recovering && epoch === designListEpochRef.current) reportError(error instanceof Error ? error.message : "Unable to load more designs.");
     } finally {
       if (epoch === designListEpochRef.current) { loadingMoreDesignsRef.current = false; setLoadingMoreDesigns(false); }
     }
   }, [nextDesignCursor, repository, reportError]);
-  const loadMoreDesigns = useCallback(() => loadDesignPage(false), [loadDesignPage]);
-  const refreshDesigns = useCallback(() => loadDesignPage(true), [loadDesignPage]);
+  const loadMoreDesigns = useCallback(async () => { await loadDesignPage(false); }, [loadDesignPage]);
+  const refreshDesigns = useCallback(async () => { await loadDesignPage(true); }, [loadDesignPage]);
 
   const updatePageDraft = useCallback((pageId: string, canvasJson: string) => {
     if (!pagesRef.current.some((p) => p.id === pageId)) return;
@@ -318,31 +327,48 @@ export function useDesigns(
   }, [repository, ownerId, draftScope, resetWorkspace, reportError, setDirty, flagConflict]);
   reloadRef.current = loadDesign;
 
-  const createDesign = useCallback(async (): Promise<string | undefined> => {
+  const create = useCallback(async (template?: Template): Promise<string | undefined> => {
     const workspace = workspaceRef.current;
+    // A ref closes the gap between two clicks before React renders again.
+    if (!enabled || pendingCreateRef.current === workspace) return;
+    pendingCreateRef.current = workspace;
+    clearError();
     try {
-      const d = await repository.createDesign({ name: "Untitled Design", canvas_json: "{}" });
-      if (workspaceRef.current !== workspace) return;
-      resetWorkspace();
-      setDesigns((prev) => [toDesignSummary(d), ...prev]);
-      designRef.current = d;
-      setActiveDesign(d);
-      activeIdRef.current = d.id;
-      return d.id;
-    } catch (e) { reportError(e instanceof Error ? e.message : "Unable to create design."); }
-  }, [repository, resetWorkspace, reportError]);
-
-  const createFromTemplate = useCallback(async (template: Template): Promise<string | undefined> => {
-    const workspace = workspaceRef.current;
-    try {
-      const d = await repository.createDesign({
+      const design = await repository.createDesign(template ? {
         name: template.name, canvas_json: template.canvas_json, width: template.width, height: template.height,
-      });
+      } : { name: "Untitled Design", canvas_json: "{}" });
       if (workspaceRef.current !== workspace) return;
-      setDesigns((prev) => [toDesignSummary(d), ...prev]);
-      return d.id;
-    } catch (e) { reportError(e instanceof Error ? e.message : "Unable to create design from template."); }
-  }, [repository, reportError]);
+      if (!design?.id) throw new Error("Missing design ID");
+      if (!template) {
+        resetWorkspace();
+        designRef.current = design;
+        setActiveDesign(design);
+        activeIdRef.current = design.id;
+      }
+      setDesigns(prev => [toDesignSummary(design), ...prev.filter(row => row.id !== design.id)]);
+      return design.id;
+    } catch (error) {
+      if (workspaceRef.current !== workspace) return;
+      const status = error instanceof Error && "status" in error ? error.status : undefined;
+      const rejected = typeof status === "number" && status >= 400 && status < 500 && status !== 408;
+      if (error instanceof Error && (rejected || ("rejectedBeforeWrite" in error && error.rejectedBeforeWrite === true))) {
+        reportError(error.message);
+        return;
+      }
+      // A missing response can follow a committed insert. Only repeat the read.
+      const refreshed = await loadDesignPage(true, true);
+      if (workspaceRef.current !== workspace) return;
+      const reason = error instanceof Error && typeof status === "number" ? error.message + " " : "";
+      reportError(reason + (refreshed
+        ? "Creation was not confirmed. Check your recent designs before trying again."
+        : "Creation was not confirmed and the list could not refresh. Reload and check your designs before trying again."));
+    } finally {
+      if (pendingCreateRef.current === workspace) pendingCreateRef.current = null;
+    }
+  }, [enabled, repository, clearError, resetWorkspace, loadDesignPage, reportError]);
+
+  const createDesign = useCallback(() => create(), [create]);
+  const createFromTemplate = useCallback((template: Template) => create(template), [create]);
 
   const deleteDesign = useCallback(async (id: string) => {
     const workspace = workspaceRef.current;

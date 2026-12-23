@@ -22,7 +22,7 @@ import {
 } from "@/modules/model-providers/server";
 import { createGeminiGenerateContentConfig } from "@/modules/model-providers/image-adapters";
 import { getBrowserImageModelByLegacyId } from "@/modules/model-providers/image-browser";
-import { DEFAULT_IMAGE_MODEL_LEGACY_ID, getImageModelCapabilities, getImageModelCapabilitiesByLegacyModel, validateLegacyImageRequest, type ImageGenerationIntent, type SelectableLegacyImageModelId } from "@/modules/model-providers/image-capabilities";
+import { DEFAULT_IMAGE_MODEL_LEGACY_ID, getDirectGeminiImageModel, getImageModelCapabilities, getImageModelCapabilitiesByLegacyModel, validateLegacyImageRequest, type ImageGenerationIntent, type SelectableLegacyImageModelId } from "@/modules/model-providers/image-capabilities";
 
 type ModelId = SelectableLegacyImageModelId;
 
@@ -371,7 +371,7 @@ async function handleDirectGeminiCanvasGeneration(request: Request, userId: stri
     });
 
     const response = await ai.models.generateContent({
-      model: input.model,
+      model: getDirectGeminiImageModel(input.model),
       contents,
       config,
     });

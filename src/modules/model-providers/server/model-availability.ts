@@ -5,7 +5,7 @@ import type { ModelGatewayCredentialMode } from "./credential-mode";
 import { getAzureOpenAiEnvCredentials, getAzureOpenAiImageEnvCredentials, type AzureOpenAiEnv } from "./azure-routing";
 import { getChatControlCapabilities } from "../chat-request-policy";
 import type { AzureOpenAiBaseModel } from "@/lib/provider-key-registry";
-import { getModelCatalogEntry } from "../catalog";
+import { getModelCatalogEntry, NO_SEQUENCE_PLANNER, supportsAzureSequencePlanner } from "../catalog";
 
 export type ModelAvailabilitySource = "saved-key" | "admin-environment" | "local-runtime" | null;
 export type ModelUnavailableReason = "gateway-unavailable" | "credentials-required" | "runtime-unavailable" | null;
@@ -20,6 +20,10 @@ export type AvailableBrowserModelCatalogEntry = BrowserModelCatalogEntry & {
 };
 
 type AvailabilityEnv = AzureOpenAiEnv & {
+  KAVERO_GATEWAY_OPENAI_CONFIGURED?: string;
+  KAVERO_GATEWAY_GEMINI_CONFIGURED?: string;
+  KAVERO_GATEWAY_GROQ_CONFIGURED?: string;
+  KAVERO_GATEWAY_OLLAMA_CONFIGURED?: string;
   GEMINI_API_KEY?: string;
   OPENAI_API_KEY?: string;
   GROQ_API_KEY?: string;
@@ -34,15 +38,20 @@ export function getAvailableBrowserModelCatalog(input: {
   azureChatBaseModel?: AzureOpenAiBaseModel | null;
 }): AvailableBrowserModelCatalogEntry[] {
   const env = input.env ?? (process.env as AvailabilityEnv);
+  const azureModel = input.credentialMode !== "env-only" && input.activeProviderKeyIds.has("azure-openai")
+    ? input.azureChatBaseModel
+    : getAzureOpenAiEnvCredentials(env)?.baseModel;
   return getBrowserModelCatalog().map((model) => ({
     ...model,
     capabilities: {
       ...model.capabilities,
+      ...(model.providerKeyId === "azure-openai" && !supportsAzureSequencePlanner(azureModel)
+        ? { sequencePlanner: NO_SEQUENCE_PLANNER } : {}),
       ...(model.capabilities.slots.includes("chatOrchestration")
         ? {
             chatControls: getChatControlCapabilities({
               model: model.provider === "azure-openai"
-                ? input.azureChatBaseModel ?? getAzureOpenAiEnvCredentials(env)?.baseModel ?? model.modelAlias
+                ? azureModel ?? model.modelAlias
                 : getModelCatalogEntry(model.modelAlias)?.model,
               provider: model.provider,
               transport: input.gateway.status === "disabled" ? "direct-gemini" : "chat-completions",
@@ -70,7 +79,8 @@ function getModelAvailability(
   }
 
   if (model.capabilities.requirements.includes("local-runtime")) {
-    return hasValue(input.env.OLLAMA_BASE_URL)
+    if (input.credentialMode === "user-required") return unavailable("runtime-unavailable", "This gateway requires a user key and cannot use the local runtime.");
+    return input.env.KAVERO_GATEWAY_OLLAMA_CONFIGURED === "1" || hasValue(input.env.OLLAMA_BASE_URL)
       ? active("local-runtime")
       : unavailable("runtime-unavailable", "Start and configure the local model runtime.");
   }
@@ -100,9 +110,9 @@ function getModelAvailability(
 function hasEnvironmentCredentials(model: BrowserModelCatalogEntry, env: AvailabilityEnv) {
   if (model.providerKeyId === "azure-openai") return Boolean(getAzureOpenAiEnvCredentials(env));
   if (model.providerKeyId === "azure-openai-image") return Boolean(getAzureOpenAiImageEnvCredentials(env));
-  if (model.provider === "gemini") return hasValue(env.GEMINI_API_KEY);
-  if (model.provider === "openai") return hasValue(env.OPENAI_API_KEY);
-  if (model.provider === "groq") return hasValue(env.GROQ_API_KEY);
+  if (model.provider === "gemini") return env.KAVERO_GATEWAY_GEMINI_CONFIGURED === "1" || hasValue(env.GEMINI_API_KEY);
+  if (model.provider === "openai") return env.KAVERO_GATEWAY_OPENAI_CONFIGURED === "1" || hasValue(env.OPENAI_API_KEY);
+  if (model.provider === "groq") return env.KAVERO_GATEWAY_GROQ_CONFIGURED === "1" || hasValue(env.GROQ_API_KEY);
   return false;
 }
 

@@ -15,27 +15,28 @@ export async function ensureGenerateStorageReady({
   loadDrivePreflight,
   openGateDialog,
 }: EnsureGenerateStorageReadyInput) {
-  if (workspaceStatus?.deploymentProfile === "local-first") {
-    return ensureLocalFirstStorageReady({ workspaceStatus, openGateDialog });
+  if (workspaceStatus?.storage?.providerId === "kavero-managed" || (!workspaceStatus?.storage && workspaceStatus?.deploymentProfile === "local-first")) {
+    return ensureManagedStorageReady({ workspaceStatus, openGateDialog });
   }
 
-  return ensureCloudStorageReady({ loadDrivePreflight, openGateDialog });
+  return ensureDriveStorageReady({ loadDrivePreflight, openGateDialog });
 }
 
-async function ensureCloudStorageReady({
+async function ensureDriveStorageReady({
   loadDrivePreflight,
   openGateDialog,
 }: Pick<EnsureGenerateStorageReadyInput, "loadDrivePreflight" | "openGateDialog">) {
   try {
     const preflight = await loadDrivePreflight();
-    if (!preflight || preflight.canSave || !preflight.warning) return true;
+    if (!preflight || (!preflight.canSave && !preflight.warning)) throw Error("Storage check unavailable");
+    if (preflight.canSave) return true;
 
     return openGateDialog({
       title: "Drive save unavailable",
       description: `${preflight.warning} You can still generate, but download images you want to keep.`,
       confirmLabel: "Generate anyway",
-      cancelLabel: preflight.reconnectRequired ? "Reconnect first" : "Cancel",
-      href: preflight.reconnectRequired ? "/settings/storage" : undefined,
+      cancelLabel: preflight.reconnectRequired ? "Reconnect first" : preflight.connected ? "Cancel" : "Connect storage",
+      cancelHref: preflight.reconnectRequired || !preflight.connected ? "/settings/storage" : undefined,
       variant: "warning",
       icon: preflight.reconnectRequired ? "drive" : "warning",
     });
@@ -52,7 +53,7 @@ async function ensureCloudStorageReady({
   }
 }
 
-async function ensureLocalFirstStorageReady({
+async function ensureManagedStorageReady({
   workspaceStatus,
   openGateDialog,
 }: Pick<EnsureGenerateStorageReadyInput, "workspaceStatus" | "openGateDialog">) {

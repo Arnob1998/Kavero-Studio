@@ -347,7 +347,7 @@ describe("deleteGalleryImage", () => {
     expect(result).toEqual({ success: true, removed: true, driveFilesDeleted: true });
   });
 
-  it("skips unsupported provider refs and still deletes the DB row", async () => {
+  it("retains the record when a file provider is unsupported", async () => {
     const supabase = createMockSupabase({
       data: {
         id: "img-1",
@@ -373,7 +373,7 @@ describe("deleteGalleryImage", () => {
 
     expect(mockDeleteGoogleDriveGeneratedImageFiles).not.toHaveBeenCalled();
     expect(mockDeleteStorageObjects).not.toHaveBeenCalled();
-    expect(result).toEqual({ success: true, removed: true, driveFilesDeleted: true });
+    expect(result).toMatchObject({ success: false, status: 409 });
   });
 
   it("treats managed missing-object deletes as safe when dispatch reports success", async () => {

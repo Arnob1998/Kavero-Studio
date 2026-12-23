@@ -33,16 +33,16 @@ export async function deleteGalleryImage(
     return { success: false, status: 404, error: "Not found" };
   }
 
+  const targets = deleteDriveFiles ? resolveGeneratedImageDeleteRefs(image) : null;
+  if (targets?.unsupportedRefs.length) {
+    return { success: false, status: 409, error: "Storage cannot remove all files. Gallery records were kept." };
+  }
+
   const preparationError = await prepareSaveDeletion(userId, null, image.id, deleteDriveFiles);
   if (preparationError) return { success: false, status: 409, error: preparationError };
 
-  if (deleteDriveFiles) {
-    const { googleDriveFileIds, managedObjectRefs, unsupportedRefs } =
-      resolveGeneratedImageDeleteRefs(image);
-    if (unsupportedRefs.length > 0) {
-      console.warn("Skipping unsupported gallery image storage refs during delete", unsupportedRefs);
-    }
-
+  if (targets) {
+    const { googleDriveFileIds, managedObjectRefs } = targets;
     const driveAccountIds = [image].flatMap(item => {
       return [item.storage_ref, item.metadata_storage_ref].flatMap(value => {
         const ref = value as { providerId?: string; metadata?: { driveAccountId?: unknown } } | null;
@@ -92,13 +92,7 @@ export async function deleteGalleryImage(
         refs: managedObjectRefs,
         dependencies: dependenciesResult.dependencies,
       });
-      if (managedDelete.unsupportedRefs.length > 0) {
-        console.warn(
-          "Skipping unsupported managed gallery image storage refs during delete",
-          managedDelete.unsupportedRefs,
-        );
-      }
-      if (!managedDelete.ok) {
+      if (!managedDelete.ok || managedDelete.unsupportedRefs.length > 0) {
         console.error("Unable to delete gallery image files from managed storage", managedDelete);
         return {
           success: false,

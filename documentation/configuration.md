@@ -21,7 +21,7 @@ Important envs:
 | `NEXT_PUBLIC_SITE_URL` | Public Kavero app origin. |
 | `KAVERO_DEPLOYMENT_PROFILE` | `cloud` or `local-first`. |
 | `KAVERO_AUTH_MODE` | `google`, `password`, or `google-password`. |
-| `KAVERO_STORAGE_PROVIDER` | Selects new-write storage behavior. |
+| `KAVERO_STORAGE_PROVIDER` | Selects storage for new writes and the access checks for Generate, Gallery and Canvas. Defaults to `kavero-managed` on `local-first` and `google-drive` on `cloud`. An explicit provider overrides either default. |
 | `KAVERO_MANAGED_STORAGE_BACKEND` | `supabase-storage` or `local-filesystem`. |
 | `KAVERO_LOCAL_STORAGE_ROOT` | Absolute storage root, or `/data/kavero-storage` in Docker. |
 | `KAVERO_MODEL_GATEWAY` | Server-side model gateway selector for LiteLLM-backed model calls. |
@@ -37,15 +37,33 @@ Important envs:
 | `AZURE_API_BASE` | Azure OpenAI HTTPS endpoint such as `https://resource.openai.azure.com`. |
 | `AZURE_API_VERSION` | Azure OpenAI API version used for orchestration requests. |
 | `AZURE_DEPLOYMENT_NAME` | Account-specific Azure OpenAI deployment name; kept server-only. |
-| `AZURE_BASE_MODEL` | Curated routing family: `gpt-4o`, `gpt-4.1`, `gpt-5`, `gpt-5.6-sol`, `gpt-5.6-terra`, or `gpt-5.6-luna`. GPT-5 families use LiteLLM's explicit `azure/gpt5_series/<deployment>` route. |
+| `AZURE_BASE_MODEL` | Select the deployed chat family from `gpt-4o`, `gpt-4.1`, `gpt-5`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-6.3-astra`, `gpt-6.2-sol` or `gpt-6-luna`. Only `gpt-5.6-sol` currently enables the Azure Sequence planner. |
 | `AZURE_IMAGE_API_KEY` | Azure image-slot key, supplied independently even when identical to `AZURE_API_KEY`. |
 | `AZURE_IMAGE_API_BASE` | Azure image-slot resource URL, supplied independently even when identical to `AZURE_API_BASE`. |
-| `AZURE_IMAGE_API_VERSION` | Validated Azure GPT Image 2 API version: `2024-02-01`. |
-| `AZURE_IMAGE_DEPLOYMENT_NAME` | Azure GPT Image 2 deployment name; kept server-only. |
-| `AZURE_IMAGE_BASE_MODEL` | Validated image family: `gpt-image-2`. |
-| `OLLAMA_BASE_URL` | Optional server-side Ollama URL for the LiteLLM gateway. |
+| `AZURE_IMAGE_API_VERSION` | Use `2025-04-01-preview`. Existing GPT Image 2 deployments can keep `2024-02-01`. |
+| `AZURE_IMAGE_DEPLOYMENT_NAME` | Server-only Azure image deployment name. |
+| `AZURE_IMAGE_BASE_MODEL` | Use the deployed family `gpt-image-2`, `gpt-image-2.5-flare` or `gpt-image-2.5-sunburst`. |
+| `OLLAMA_BASE_URL` | Set this to enable local chat through LiteLLM. Install the selected tag (`llama3.1` or `qwen3:8b`) in that runtime first. |
 
 The setup CLI keeps existing non-empty values by default, asks before replacing secrets, writes through a backup, and never echoes secrets back to your terminal.
+
+## ChatGPT plan access on local Studio
+
+Open a local-first installation at `http://localhost:<port>` or `http://127.0.0.1:<port>` on the computer running Studio. Sign in to Studio, open **Settings → Model Hub → Cloud providers**, and choose **Continue with ChatGPT**. Use an eligible account and grant plan access. The local Docker profile already sets `KAVERO_DEPLOYMENT_PROFILE=local-first`. When upgrading, rebuild and recreate the app container to pick up the new dependencies and volume.
+
+In **Generate → Image → Prompt assistant**, select a model marked **ChatGPT**, then choose **Refine with ChatGPT**. This choice lasts for the current Generate view. Refinement sends the prompt, answers and any attached PNG, JPEG or WebP references to OpenAI, including when you generate locally. Check your plan limits and optional credits in ChatGPT. Image generation, Sequence planning and Canvas use their existing settings. A failed plan request stops without retrying on a billed API key.
+
+Model Hub shows the connected account. Use **Refresh models** after changing plan permissions. Disconnect before switching accounts. If Studio cannot confirm revocation, remove its access in ChatGPT settings as well. Signing out of Studio leaves the connection available for that Studio user on the same installation.
+
+Studio uses the [open-source sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in/) with an HTTP loopback callback on the same port. Hosted profiles, remote domains and HTTPS reverse proxies do not enable this integration. Avoid logging OAuth callback URLs. See [OpenAI's preview limits](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations/) for task restrictions.
+
+The Docker app keeps connection records in a separate `kavero-chatgpt` volume. Outside Docker the default is `~/.kavero/chatgpt`. To override it, set `KAVERO_CHATGPT_DIR` to a private persistent directory outside workspace storage. It contains the host identifier, local encryption key and encrypted per-user records. Restrict access to the Studio process account. Do not copy the directory between installations or publish it with a backup. Disconnect before deleting it.
+
+## Updating model routes
+
+Deploy the app and `docker/litellm/config.yaml` together. For a customized gateway, merge the model aliases into your configuration and preserve your authentication settings. Reload LiteLLM before accepting requests on the updated app. With Docker Compose, recreate both services after updating your app image or provider settings. Compose sends the app readiness flags for Gemini, OpenAI, Groq and Ollama. Only the gateway receives their values. A configured provider does not guarantee access to every model.
+
+Existing Nano Banana 2 and Pro projects use the stable Gemini routes. If you selected Groq Llama 3.1 8B Instant or the generic GPT-5.6 entry, choose a replacement in the chat picker before submitting. Check provider pricing and availability first. The app will not change those selections automatically.
 
 ## Azure OpenAI
 
@@ -59,8 +77,11 @@ Operators can set the following server-only values in their setup environment fi
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `KAVERO_GENERATION_QUEUE` | `worker` in Compose, otherwise `off` | Use `worker` on a persistent Node app, `client` for web replicas sharing its queue, or `off` for synchronous requests. See [Upgrading](upgrading.md#background-generation). |
+| `KAVERO_QUEUE_CONCURRENCY` | `2` | Active background jobs across replicas, 1 to 32 |
+| `KAVERO_QUEUE_PER_OWNER` | `1` | Active jobs per account, 1 to 32, capped by global concurrency |
 | `KAVERO_GENERATION_CONCURRENCY` | `2` | Active standalone provider calls per Node process, shared across requests; integer 1-64 |
-| `KAVERO_GENERATION_DEADLINE_MS` | `90000` | Queue plus provider-call cancellation deadline in milliseconds |
+| `KAVERO_GENERATION_DEADLINE_MS` | `90000` | Provider scheduler and call deadline in milliseconds, starting after the background worker picks up a job |
 | `KAVERO_GENERATION_MAX_BODY_BYTES` | `268435456` | Maximum streamed JSON body bytes (256 MiB) |
 | `KAVERO_GENERATION_MAX_REFERENCE_BYTES` | `167772160` | Combined decoded reference image bytes (160 MiB) |
 

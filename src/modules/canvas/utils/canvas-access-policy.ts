@@ -3,6 +3,7 @@ import type { DeploymentProfile } from "@/lib/deployment-profile";
 export type CanvasAccessPolicyStatus = {
   authenticated: boolean;
   deploymentProfile?: DeploymentProfile | string | null;
+  storage?: { providerId: string };
   drive: {
     connected: boolean;
     reconnectRequired: boolean;
@@ -20,10 +21,8 @@ export type CanvasAccessPolicyDecision = {
 export function getCanvasAccessPolicyDecision(
   status: CanvasAccessPolicyStatus,
 ): CanvasAccessPolicyDecision {
-  const isLocalFirst = status.deploymentProfile === "local-first";
-  const allowed = isLocalFirst
-    ? status.authenticated
-    : status.authenticated && status.drive.connected;
+  const managed = status.storage ? status.storage.providerId === "kavero-managed" : status.deploymentProfile === "local-first";
+  const allowed = status.authenticated && (managed || status.drive.connected);
 
   if (allowed) {
     return {

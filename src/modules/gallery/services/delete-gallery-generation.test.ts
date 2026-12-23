@@ -91,9 +91,19 @@ describe("deleteGalleryGeneration", () => {
 
     return {
       from: fromMock,
-      __mocks: { fromMock },
+      __mocks: { fromMock, selectEqMock },
     } as any;
   };
+
+  it("includes a variant published while the deletion claim was being acquired", async () => {
+    const first = { id: "first", drive_file_id: "original", drive_status: "available" };
+    const late = { id: "late", drive_file_id: "late-file", drive_status: "available" };
+    const supabase = createMockSupabase({ data: [first, late] });
+    supabase.__mocks.selectEqMock.mockResolvedValueOnce({ data: [first] });
+    const result = await deleteGalleryGeneration(supabase, "user-1", "gen-1", true);
+    expect(result).toMatchObject({ success: true, removedRecords: 2 });
+    expect(mockDeleteGoogleDriveGeneratedImageFiles).toHaveBeenCalledWith({ userId: "user-1", fileIds: ["original", "late-file"] });
+  });
 
   it("returns 500 if loading images fails", async () => {
     const supabase = createMockSupabase({ error: new Error("DB error") });
@@ -443,7 +453,7 @@ describe("deleteGalleryGeneration", () => {
     expect(result).toEqual({ success: true, removed: true, removedRecords: 1, driveFilesDeleted: true });
   });
 
-  it("skips unsupported provider refs and still deletes generation rows", async () => {
+  it("retains the generation when a file provider is unsupported", async () => {
     const supabase = createMockSupabase({
       data: [
         {
@@ -471,7 +481,7 @@ describe("deleteGalleryGeneration", () => {
 
     expect(mockDeleteGoogleDriveGeneratedImageFiles).not.toHaveBeenCalled();
     expect(mockDeleteStorageObjects).not.toHaveBeenCalled();
-    expect(result).toEqual({ success: true, removed: true, removedRecords: 1, driveFilesDeleted: true });
+    expect(result).toMatchObject({ success: false, status: 409 });
   });
 
   it("treats managed missing-object deletes as safe when dispatch reports success", async () => {

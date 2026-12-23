@@ -26,9 +26,14 @@ services:
       KAVERO_AUTH_MODE: password
       KAVERO_STORAGE_PROVIDER: kavero-managed
       KAVERO_MANAGED_STORAGE_BACKEND: local-filesystem
+      KAVERO_CHATGPT_DIR: /data/kavero-chatgpt
       KAVERO_LOCAL_STORAGE_ROOT: /data/kavero-storage
+      KAVERO_VERIFIED_STORAGE_RESTORE: ${KAVERO_VERIFIED_STORAGE_RESTORE:-}
       KAVERO_GENERATE_REQUESTS_PER_MINUTE: ${KAVERO_GENERATE_REQUESTS_PER_MINUTE:-}
       KAVERO_MANAGED_READ_MAX_BYTES: ${KAVERO_MANAGED_READ_MAX_BYTES:-}
+      KAVERO_GENERATION_QUEUE: ${KAVERO_GENERATION_QUEUE:-worker}
+      KAVERO_QUEUE_CONCURRENCY: ${KAVERO_QUEUE_CONCURRENCY:-2}
+      KAVERO_QUEUE_PER_OWNER: ${KAVERO_QUEUE_PER_OWNER:-1}
       KAVERO_GENERATION_CONCURRENCY: ${KAVERO_GENERATION_CONCURRENCY:-2}
       KAVERO_GENERATION_DEADLINE_MS: ${KAVERO_GENERATION_DEADLINE_MS:-90000}
       KAVERO_GENERATION_MAX_BODY_BYTES: ${KAVERO_GENERATION_MAX_BODY_BYTES:-268435456}
@@ -38,6 +43,11 @@ services:
       KAVERO_LITELLM_API_KEY: ${KAVERO_LITELLM_API_KEY:-sk-replace-with-kavero-litellm-api-key}
       KAVERO_LITELLM_ROUTING_SECRET: ${KAVERO_LITELLM_ROUTING_SECRET:-replace-with-litellm-routing-secret}
       KAVERO_MODEL_GATEWAY_CREDENTIAL_MODE: ${KAVERO_MODEL_GATEWAY_CREDENTIAL_MODE:-env-or-user}
+      # The picker needs readiness signals. Provider secrets stay in LiteLLM.
+      KAVERO_GATEWAY_OPENAI_CONFIGURED: "${OPENAI_API_KEY:+1}"
+      KAVERO_GATEWAY_GEMINI_CONFIGURED: "${GEMINI_API_KEY:+1}"
+      KAVERO_GATEWAY_GROQ_CONFIGURED: "${GROQ_API_KEY:+1}"
+      KAVERO_GATEWAY_OLLAMA_CONFIGURED: "${OLLAMA_BASE_URL:+1}"
       AZURE_API_KEY: ${AZURE_API_KEY:-}
       AZURE_API_BASE: ${AZURE_API_BASE:-}
       AZURE_API_VERSION: ${AZURE_API_VERSION:-}
@@ -50,6 +60,7 @@ services:
       AZURE_IMAGE_BASE_MODEL: ${AZURE_IMAGE_BASE_MODEL:-}
     volumes:
       - kavero-local-storage:/data/kavero-storage
+      - kavero-chatgpt:/data/kavero-chatgpt
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -252,6 +263,7 @@ services:
       retries: 30
 
 volumes:
+  kavero-chatgpt:
   kavero-local-storage:
   supabase-db-data:
   supabase-storage-data:

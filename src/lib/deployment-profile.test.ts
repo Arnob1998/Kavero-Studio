@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   defaultDeploymentProfile,
+  workspaceStorageProvider,
   deploymentProfiles,
   getDeploymentProfile,
   isDeploymentProfile,
@@ -9,6 +10,13 @@ import {
 } from "./deployment-profile";
 
 describe("deployment profile", () => {
+  it("uses the configured storage provider independently of the deployment profile", () => {
+    expect(workspaceStorageProvider({})).toBe("google-drive");
+    expect(workspaceStorageProvider({ KAVERO_DEPLOYMENT_PROFILE: "local-first" })).toBe("kavero-managed");
+    expect(workspaceStorageProvider({ KAVERO_DEPLOYMENT_PROFILE: "cloud", KAVERO_STORAGE_PROVIDER: " kavero-managed " })).toBe("kavero-managed");
+    expect(workspaceStorageProvider({ KAVERO_DEPLOYMENT_PROFILE: "local-first", KAVERO_STORAGE_PROVIDER: "google-drive" })).toBe("google-drive");
+  });
+
   it("recognizes only supported deployment profiles", () => {
     expect(deploymentProfiles).toEqual(["cloud", "local-first"]);
     expect(isDeploymentProfile("cloud")).toBe(true);

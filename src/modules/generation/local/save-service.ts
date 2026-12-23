@@ -64,7 +64,7 @@ export async function saveLocalOutput(id: string, request: Request) {
       job = await inspectAndCheckpoint(job);
       if (!job.output_descriptor || job.output_status?.state !== "generated") return reply("The local result is not available to save.", job.output_status?.state === "expired" ? 410 : job.output_status?.state === "invalid" ? 422 : 409);
     }
-    const runtime = await resolveLocalSaveDestination(ctx.owner, createAdminClient()); assertActive();
+    const runtime = await resolveLocalSaveDestination(ctx.owner, createAdminClient(), save?.destination); assertActive();
     // Normal Local exposure must not expose an unaccepted Drive save transport.
     // This server-only override belongs solely to the isolated live proof app.
     if (runtime.destination.provider === "google-drive" && process.env.KAVERO_LOCAL_GENERATION_ENABLED === "1"
@@ -102,7 +102,7 @@ export async function saveLocalOutput(id: string, request: Request) {
     if (info.sha256 !== save.sha256) throw new Error("local-save-object-conflict");
     await ensureLocalSaveObject(runtime, save, mapping.imageRef, bytes, assertActive);
     await ensureLocalSaveObject(runtime, save, mapping.metadataRef, Buffer.from(mapping.metadataBody, "utf8"), assertActive);
-    const currentDestination = await resolveLocalSaveDestination(ctx.owner, createAdminClient()); assertActive();
+    const currentDestination = await resolveLocalSaveDestination(ctx.owner, createAdminClient(), save?.destination); assertActive();
     if (!sameLocalSaveDestination(currentDestination.destination, save.destination)) throw new Error("local-save-destination-changed");
     assertActive(); save = await checkpoint(save, "finish");
     return await savedReply(job, save);

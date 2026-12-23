@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Check, Loader2, RotateCcw } from "lucide-react";
+import { SaveNotice } from "./save-notice";
 import type { GenerationRun } from "../types";
 import type { SaveSummary } from "../persistence/save-contract";
 
@@ -40,12 +40,16 @@ export function GenerationSaveControls({ run, ownerId, onChange, retentionError 
     } catch (error) { if (requestTurn === turn.current) setError(error instanceof Error ? error.message : "Saving could not be confirmed."); }
     finally { if (requestTurn === turn.current) setBusy(false); }
   };
-  return <section aria-label="Save generated images" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#121212] px-4 py-3 text-left">
-    <div className="min-w-0 flex-1"><p className="flex items-center gap-2 text-sm font-semibold text-white/90">{pending.length ? `${saved} of ${outputsCount(recovery.outputs)} saved to Gallery` : saved ? <><Check size={15} className="text-emerald-300"/>Saved to Gallery</> : "Removed from Gallery"}</p>
-      {pending.length > 0 && <p className="mt-1 text-xs text-white/55">Retry saving these images without generating again. Downloads remain available.</p>}
-      {(error || (pending.length > 0 && retentionError)) && <p role="status" className="mt-1 text-xs text-amber-200">{error || retentionError}</p>}
-    </div>
-    {pending.length > 0 && <button type="button" disabled={busy} onClick={() => void retry()} className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/10 disabled:opacity-50">{busy ? <Loader2 size={14} className="animate-spin"/> : <RotateCcw size={14}/>} {busy ? "Saving…" : "Retry save"}</button>}
-  </section>;
+  if (!pending.length) {
+    return <SaveNotice key={recovery.batchId + "-complete"} title={saved ? "Saved to Gallery" : "Removed from Gallery"} />;
+  }
+  return (
+    <SaveNotice
+      key={recovery.batchId + "-pending"}
+      title={`${saved} of ${saved + pending.length} saved to Gallery`}
+      detail={error || retentionError || "Retry saving without generating again. You can still download your images."}
+      retry={() => void retry()}
+      busy={busy}
+    />
+  );
 }
-function outputsCount(outputs: SaveSummary[]) { return outputs.length; }

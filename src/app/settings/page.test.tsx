@@ -58,8 +58,8 @@ describe("SettingsPage", () => {
     expect(screen.queryByRole("link", { name: /View subscription/i })).not.toBeInTheDocument();
   });
 
-  it("defaults invalid profiles to Cloud and does not infer Local-first from storage envs", async () => {
-    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "LOCAL-FIRST");
+  it("uses managed storage for self-hosted Cloud", async () => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "cloud");
     vi.stubEnv("KAVERO_STORAGE_PROVIDER", "kavero-managed");
     vi.stubEnv("KAVERO_MANAGED_STORAGE_BACKEND", "local-filesystem");
     vi.stubEnv("KAVERO_LOCAL_STORAGE_ROOT", "C:\\kavero-storage");
@@ -67,9 +67,8 @@ describe("SettingsPage", () => {
 
     await renderSettingsPage();
 
-    expect(screen.getAllByText("Storage", { selector: "p" }).length).toBeGreaterThan(0);
-    expect(screen.getByRole("link", { name: /Connect storage/i })).toBeInTheDocument();
-    expect(screen.queryByText("Managed storage")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Review storage/i })).toBeInTheDocument();
+    expect(screen.getByText("Managed storage")).toBeInTheDocument();
   });
 });
 

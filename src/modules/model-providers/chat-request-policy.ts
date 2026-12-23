@@ -31,9 +31,10 @@ export function getChatControlCapabilities({
   usesTools?: boolean;
 }): ChatControlCapabilities {
   const gpt56 = isGpt56Model(model);
+  const gpt6 = Boolean(model && /^gpt-6(?:[.-]|$)/.test(model));
   return {
     temperature: {
-      supported: !gpt56,
+      supported: !gpt56 && !gpt6,
       minimum: 0,
       maximum: 1,
       step: 0.1,
@@ -46,7 +47,7 @@ export function getChatControlCapabilities({
     // Pinned LiteLLM currently redirects Azure GPT-5.6 to /openai/responses
     // when reasoning_effort is present. Azure Chat Completions tool calls pass
     // when the field is omitted, while direct OpenAI requires explicit none.
-    toolReasoningEffort: gpt56 && usesTools && provider !== "azure-openai" ? "none" : null,
+    toolReasoningEffort: (gpt56 || model === "gpt-6-luna") && usesTools && provider !== "azure-openai" ? "none" : null,
   };
 }
 

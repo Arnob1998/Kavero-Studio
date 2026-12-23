@@ -308,7 +308,7 @@ describe("handleAssistantRequest provider selection", () => {
         { "asset-1": asset() },
         {
           modelProviders: {
-            chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+            chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
           },
         },
       ),
@@ -323,9 +323,9 @@ describe("handleAssistantRequest provider selection", () => {
     expect(body).toMatchObject({
       ok: true,
       provider: "litellm",
-      model: "kavero-chat-openai-gpt-5-6",
+      model: "kavero-chat-openai-gpt-5-6-sol",
     });
-    expect(outboundBody.model).toBe("kavero-chat-openai-gpt-5-6");
+    expect(outboundBody.model).toBe("kavero-chat-openai-gpt-5-6-sol");
     expect(mocks.getUserProviderApiKey).not.toHaveBeenCalled();
     expect(mocks.generateContent).not.toHaveBeenCalled();
   });
@@ -337,7 +337,7 @@ describe("handleAssistantRequest provider selection", () => {
     mocks.getCanvasAdmin.mockReturnValue(
       createAdmin(
         { "asset-1": asset() },
-        { modelProviders: { chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6" } },
+        { modelProviders: { chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol" } },
       ),
     );
     vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => litellmResponse({

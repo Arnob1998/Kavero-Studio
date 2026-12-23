@@ -251,7 +251,7 @@ describe("setup doctor", () => {
       env: validLocalDockerEnv({
         AZURE_IMAGE_API_KEY: "image-key-012345678901234567890",
         AZURE_IMAGE_API_BASE: "https://images.openai.azure.com",
-        AZURE_IMAGE_API_VERSION: "2025-04-01-preview",
+        AZURE_IMAGE_API_VERSION: "invalid-version",
         AZURE_IMAGE_DEPLOYMENT_NAME: "image-deployment",
         AZURE_IMAGE_BASE_MODEL: "gpt-image-1",
       }),

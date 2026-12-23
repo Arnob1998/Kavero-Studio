@@ -200,6 +200,9 @@ async function main() {
   applySql("independent canvas revisions", path.join(repoRoot, "supabase", "migrations", "202612130004_canvas_parent_revision.sql"));
   applySql("canvas capacity", path.join(repoRoot, "supabase", "migrations", "202612130005_canvas_capacity.sql"));
   applySql("prompt recovery claim", path.join(repoRoot, "supabase", "migrations", "202612130006_prompt_recovery_claim.sql"));
+   applySql("Canvas Gallery links", path.join(repoRoot, "supabase", "migrations", "202612220001_canvas_gallery_links.sql"));
+   applySql("Generation queue", path.join(repoRoot, "supabase", "migrations", "202612220002_generation_jobs.sql"));
+   applySql("Generation worker health", path.join(repoRoot, "supabase", "migrations", "202612220003_generation_worker_health.sql"));
   applyConnectSetupFoundation();
 
   console.log("Verifying required extensions...");

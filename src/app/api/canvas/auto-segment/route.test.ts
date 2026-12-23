@@ -246,7 +246,7 @@ describe("canvas auto segment API", () => {
       asset({ storage_ref: googleDriveRef() }),
       {
         modelProviders: {
-          chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+          chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
           imageGenerationModelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
         },
       },
@@ -265,7 +265,7 @@ describe("canvas auto segment API", () => {
 
     expect(response.status).toBe(200);
     expect(planningBody).toMatchObject({
-      model: "kavero-chat-openai-gpt-5-6",
+      model: "kavero-chat-openai-gpt-5-6-sol",
       response_format: { type: "json_object" },
       api_key: "sk-user-openai-1234567890",
     });
@@ -495,7 +495,7 @@ describe("canvas auto segment API", () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({
-      error: "Azure GPT Image 2 is not compatible with Auto Segment.",
+      error: "Azure OpenAI image deployment is not compatible with Auto Segment.",
     });
     expect(fetch).not.toHaveBeenCalled();
     expect(mocks.getUserProviderCredentials).not.toHaveBeenCalled();

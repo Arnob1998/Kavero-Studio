@@ -214,6 +214,9 @@ export function validateEnvForProfile({ profileId, env }) {
       "gpt-4o",
       "gpt-4.1",
       "gpt-5",
+      "gpt-6.3-astra",
+      "gpt-6.2-sol",
+      "gpt-6-luna",
       "gpt-5.6-sol",
       "gpt-5.6-terra",
       "gpt-5.6-luna",
@@ -239,13 +242,15 @@ export function validateEnvForProfile({ profileId, env }) {
     if (hasValue(env.AZURE_IMAGE_API_BASE) && !isValidAzureEndpoint(env.AZURE_IMAGE_API_BASE)) {
       checks.push(check("fail", "AZURE_IMAGE_API_BASE", "Must be an Azure OpenAI HTTPS endpoint."));
     }
-    if (hasValue(env.AZURE_IMAGE_API_VERSION) && String(env.AZURE_IMAGE_API_VERSION).trim() !== "2024-02-01") {
-      checks.push(check("fail", "AZURE_IMAGE_API_VERSION", "Azure GPT Image 2 requires the validated 2024-02-01 API version."));
+    const imageVersion = String(env.AZURE_IMAGE_API_VERSION).trim();
+    const legacyImage = String(env.AZURE_IMAGE_BASE_MODEL).trim() === "gpt-image-2" && imageVersion === "2024-02-01";
+    if (hasValue(env.AZURE_IMAGE_API_VERSION) && imageVersion !== "2025-04-01-preview" && !legacyImage) {
+      checks.push(check("fail", "AZURE_IMAGE_API_VERSION", "Use 2025-04-01-preview for Azure image deployments."));
     }
     if (hasValue(env.AZURE_IMAGE_DEPLOYMENT_NAME) && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(String(env.AZURE_IMAGE_DEPLOYMENT_NAME).trim())) {
       checks.push(check("fail", "AZURE_IMAGE_DEPLOYMENT_NAME", "Invalid Azure image deployment name."));
     }
-    if (hasValue(env.AZURE_IMAGE_BASE_MODEL) && String(env.AZURE_IMAGE_BASE_MODEL).trim() !== "gpt-image-2") {
+    if (hasValue(env.AZURE_IMAGE_BASE_MODEL) && !["gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst"].includes(String(env.AZURE_IMAGE_BASE_MODEL).trim())) {
       checks.push(check("fail", "AZURE_IMAGE_BASE_MODEL", "Unsupported Azure image model family."));
     }
   }

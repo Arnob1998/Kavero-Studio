@@ -37,6 +37,7 @@ interface CanvasAssetUploadResponse {
 export function uploadCanvasAsset(
   file: File,
   onProgress?: (progress: number) => void,
+  ownerId?: string,
 ) {
   return new Promise<CanvasAsset>((resolve, reject) => {
     const form = new FormData();
@@ -44,6 +45,7 @@ export function uploadCanvasAsset(
 
     const request = new XMLHttpRequest();
     request.open("POST", "/api/canvas/assets");
+    if (ownerId) request.setRequestHeader("X-Kavero-Owner", ownerId);
     request.responseType = "json";
 
     request.upload.onprogress = (event) => {

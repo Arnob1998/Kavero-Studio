@@ -18,15 +18,17 @@ export function StorageSpinner({ className }: { className?: string }) { return <
 const labels: Record<StorageConnectionPhase, string> = { checking: "Checking connection", disconnected: "Not connected", connected: "Connected", reconnect: "Reconnect needed", "missing-folder": "Folder unavailable", unavailable: "Status unavailable", managed: "Managed by Kavero" };
 export interface StorageViewProps {
   phase: StorageConnectionPhase; status: StorageConnectionStatus | null; notice: StorageNotice; isConnecting: boolean; isDisconnecting: boolean; confirmDisconnect: boolean; next: string; signInRequired?: boolean;
+  onSwitch?: () => void; chooser?: boolean; local?: boolean; driveEnabled?: boolean; confirmDrive?: boolean;
   onConnect: () => void; onCheck: () => void; onAskDisconnect: () => void; onCloseDisconnect: () => void; onDisconnect: () => Promise<void>;
 }
 export function StorageView(props: StorageViewProps) {
   const { phase, status, notice, isConnecting, isDisconnecting, confirmDisconnect } = props;
-  const managed = phase === "managed", connected = phase === "connected", provider = managed ? "kavero-managed" : "google-drive", providerName = managed ? "Kavero Storage" : "Google Drive";
+  const managed = phase === "managed", connected = phase === "connected", provider = managed ? "kavero-managed" : "google-drive", providerName = managed ? props.local ? "Local storage" : "Kavero Storage" : "Google Drive";
   const pending = isConnecting || isDisconnecting || phase === "checking", attention = phase === "reconnect" || phase === "missing-folder";
   const feedback = notice ? <Notification status={notice.kind} title={notice.title} description={notice.text} dismissible={false} className="pe-4 shadow-none" /> : null;
   return <section className="storage-ui flex flex-col gap-6" aria-label="Storage connections">
     {!confirmDisconnect ? feedback : null}
+    {props.confirmDrive && <Notification status="information" title="Google Drive connected" description="Your Studio destination is unchanged. Choose where to save to start using Drive." dismissible={false} />}
     <div className="flex flex-col gap-2"><h2 className="text-title-3-semibold text-text-primary">{managed ? "Your workspace storage" : connected ? "Connected storage" : "Connect storage"}</h2>
       <p className="max-w-2xl text-body-regular text-text-secondary">{managed ? "Your files use the storage configured for this installation." : "Choose a provider for your images and design assets."}</p></div>
     <div className="overflow-hidden rounded-3xl border border-border-button-default bg-background-secondary-default">
@@ -51,11 +53,12 @@ export function StorageView(props: StorageViewProps) {
       <div className="flex flex-col gap-3 border-t border-separator-border bg-background-primary-default px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <p className="text-caption-1-regular text-text-secondary">{managed ? "Configured for this installation" : connected && status ? `${status.usage.used} generation${status.usage.used === 1 ? "" : "s"} in your history` : "You’ll continue to your provider to approve access."}</p>
         <div className="flex flex-wrap gap-2">
-          {connected || managed ? <ButtonLink href="/gallery" variant="secondary" className="h-10 rounded-xl" trailingIcon={RiArrowRightUpLine}>Open Gallery</ButtonLink> : null}
+          {connected || managed ? <ButtonLink href={props.next === "/settings/storage" ? "/gallery" : props.next} variant="secondary" className="h-10 rounded-xl" trailingIcon={RiArrowRightUpLine}>{props.next === "/settings/storage" ? "Open Gallery" : "Return to work"}</ButtonLink> : null}
           {connected ? <Button variant="secondary" className="h-10 rounded-xl" onClick={props.onAskDisconnect} disabled={pending} leadingIcon={RiPlugLine}>Disconnect</Button> : null}
           {phase === "unavailable" ? props.signInRequired ? <ButtonLink className="h-10 rounded-xl" href={"/auth/login?" + new URLSearchParams({ next: storageSettingsUrl(props.next) })}>Sign in</ButtonLink>
             : <Button className="h-10 rounded-xl" variant="secondary" onClick={props.onCheck} disabled={pending} leadingIcon={RiRefreshLine}>Retry connection check</Button> : null}
-          {!managed && phase !== "unavailable" && !connected ? <Button className="h-10 rounded-xl" onClick={props.onConnect} disabled={pending} leadingIcon={isConnecting ? StorageSpinner : undefined} trailingIcon={!isConnecting ? RiArrowRightUpLine : undefined}>{isConnecting ? "Connecting…" : attention ? "Reconnect storage" : "Connect storage"}</Button> : null}
+          {props.chooser && (!props.driveEnabled || managed || connected || phase === "unavailable" || attention) && <Button variant="secondary" disabled={pending} onClick={props.onSwitch}>{props.confirmDrive ? "Choose where to save" : "Switch storage"}</Button>}
+          {!managed && props.driveEnabled !== false && phase !== "unavailable" && !connected ? <Button className="h-10 rounded-xl" onClick={props.onConnect} disabled={pending} leadingIcon={isConnecting ? StorageSpinner : undefined} trailingIcon={!isConnecting ? RiArrowRightUpLine : undefined}>{isConnecting ? "Connecting…" : attention ? "Reconnect storage" : "Connect storage"}</Button> : null}
         </div>
       </div>
     </div>

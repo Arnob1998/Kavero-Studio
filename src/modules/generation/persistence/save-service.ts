@@ -77,7 +77,10 @@ export async function persistDurableGeneratedImages(input: PersistGeneratedImage
   const admin = createAdminClient();
   const fallback: PersistGeneratedImagesResult = { saved: 0, warning: "Generated images are ready, but saving is unavailable. Download them to keep them, and ask your instance administrator to check storage and setup.", storageLabel: "storage", generationId: null, generatedImageIds: [] };
   try {
-    const storage = await resolveSaveStorage(input.userId, admin, undefined, dependencies);
+    // Register the original identity even while offline. The leased attempt verifies
+    // the account or volume before any upload, and remains retryable on mismatch.
+    if (input.destination === null) return fallback;
+    const destination = input.destination ?? (await resolveSaveStorage(input.userId, admin, undefined, dependencies)).destination;
     const batchId = input.saveIdentity?.batchId ?? crypto.randomUUID();
     const outputs = input.images.map(image => {
       const prefix = `data:${image.mimeType};base64,`;
@@ -91,7 +94,7 @@ export async function persistDurableGeneratedImages(input: PersistGeneratedImage
     const result = await admin.rpc("register_generation_save", { p_owner: input.userId, p_batch: batchId,
       p_run: JSON.parse(JSON.stringify({ prompt: input.prompt, model_id: input.model, model_label: input.modelLabel,
         settings: input.settings, generated_text: input.text || null, reference_images: input.referenceImages.map(ref => ({ name: ref.name ?? "Reference image", mimeType: ref.mimeType })) })),
-      p_destination: storage.destination, p_outputs: outputs });
+      p_destination: destination, p_outputs: outputs });
     let registered = result.data as SaveOutput[] | null;
     if (result.error || !registered?.length) {
       const lookup = await admin.from("generation_save_outputs").select("*").eq("batch_id", batchId).eq("owner_id", input.userId).order("variant");
@@ -112,6 +115,6 @@ export async function persistDurableGeneratedImages(input: PersistGeneratedImage
     }
     const ids = recovery.outputs.filter(output => output.state === "saved").map(output => output.imageId);
     return { saved: ids.length, warning: ids.length === outputs.length ? null : "Some images have not been saved yet. Download them or retry saving without generating again.",
-      storageLabel: storage.destination.providerId === "google-drive" ? "Google Drive" : "Kavero storage", generationId: ids.length ? batchId : null, generatedImageIds: ids, recovery };
+      storageLabel: destination.providerId === "google-drive" ? "Google Drive" : "Kavero storage", generationId: ids.length ? batchId : null, generatedImageIds: ids, recovery };
   } catch (error) { console.error("Unable to prepare durable generated save", error); return fallback; }
 }

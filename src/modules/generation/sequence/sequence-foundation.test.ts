@@ -86,7 +86,7 @@ function output(overrides: Partial<SequenceOutputLineage> = {}): SequenceOutputL
 describe("sequence capability foundation", () => {
   it("fails closed for unverified planners and unknown image models", () => {
     expect(validateSequenceCapabilities({
-      plannerModelAlias: "kavero-chat-openai-gpt-5-6",
+      plannerModelAlias: "kavero-chat-openai-gpt-5-6-sol",
       imageModelAlias: "missing-image-model",
     }).map((issue) => issue.code)).toEqual(["planner-not-eligible", "unknown-image-model"]);
   });

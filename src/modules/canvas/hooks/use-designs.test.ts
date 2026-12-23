@@ -457,6 +457,93 @@ describe("canvas recovery and concurrent requests", () => {
     expect(h.result.current.pages.map((p) => p.id)).toEqual(["page-2"]);
   });
 
+  const template = {
+    id: "template", name: "Template", category: "social", canvas_json: "{}", width: 500, height: 500, sort_order: 0, thumbnail_url: null,
+  };
+  const createCalls = () => apiMock.mock.calls.filter(([method, path]) => method === "POST" && path === "/canvas/api/designs");
+
+  it.each([true, false])("guards simultaneous blank and template creation (template first: %s)", async (fromTemplate) => {
+    server();
+    const h = await editor();
+    const gate = deferred<Design>();
+    apiMock.mockImplementationOnce(() => gate.promise as never);
+    await act(async () => {
+      const first = fromTemplate ? h.result.current.createFromTemplate(template) : h.result.current.createDesign();
+      const second = h.result.current.createDesign();
+      const third = h.result.current.createFromTemplate(template);
+      gate.resolve(makeDesign("new"));
+      expect(await Promise.all([first, second, third])).toEqual(["new", undefined, undefined]);
+    });
+    expect(createCalls()).toHaveLength(1);
+    expect(h.result.current.activeIdRef.current).toBe(fromTemplate ? "design-1" : "new");
+  });
+
+  it("refreshes after a lost acknowledgement, blocking new creates until the read settles", async () => {
+    const s = server();
+    const h = await editor();
+    const gate = deferred<unknown>();
+    apiMock.mockImplementation(async (...args) => {
+      const result = await s.handle(...args);
+      if (args[0] === "POST") throw new TypeError("Connection lost");
+      await gate.promise;
+      return result as never;
+    });
+    let first!: Promise<string | undefined>;
+    act(() => { first = h.result.current.createDesign(); });
+    await waitFor(() => expect(h.result.current.loadingMoreDesigns).toBe(true));
+    await act(async () => {
+      expect(await h.result.current.createFromTemplate(template)).toBeUndefined();
+      gate.resolve(null);
+      expect(await first).toBeUndefined();
+    });
+    expect(createCalls()).toHaveLength(1);
+    expect(h.result.current.designs.map(row => row.id)).toContain("new-design");
+    expect(h.result.current.activeIdRef.current).toBe("design-1");
+    expect(h.onError).toHaveBeenCalledWith(expect.stringContaining("Check your recent designs"));
+  });
+
+  it("preserves the list when refresh fails and permits a later manual attempt", async () => {
+    server();
+    const h = await editor();
+    const original = h.result.current.designs;
+    apiMock.mockRejectedValueOnce(new SyntaxError("Incomplete response")).mockRejectedValueOnce(new Error("Offline"));
+    await act(async () => { await h.result.current.createFromTemplate(template); });
+    expect(h.result.current.designs).toEqual(original);
+    expect(h.onError).toHaveBeenCalledWith(expect.stringContaining("Reload and check"));
+    expect(createCalls()).toHaveLength(1);
+    await act(async () => { expect(await h.result.current.createDesign()).toBe("new-design"); });
+    expect(createCalls()).toHaveLength(2);
+  });
+
+  it.each([{ status: 429 }, { status: 503, rejectedBeforeWrite: true }])("preserves a confirmed rejection without refreshing (%o)", async details => {
+    server();
+    const h = await editor();
+    apiMock.mockClear().mockRejectedValueOnce(Object.assign(new Error("Request rejected"), details));
+    await act(async () => { await h.result.current.createDesign(); });
+    expect(apiMock).toHaveBeenCalledTimes(1);
+    expect(h.onError).toHaveBeenCalledWith("Request rejected");
+  });
+
+  it("ignores late recovery after switching accounts and allows the new owner to create", async () => {
+    const s = server();
+    const h = await editor();
+    const gate = deferred<unknown>();
+    apiMock.mockRejectedValueOnce(new TypeError("Lost")).mockImplementationOnce(() => gate.promise as never);
+    let first!: Promise<string | undefined>;
+    act(() => { first = h.result.current.createDesign(); });
+    await waitFor(() => expect(h.result.current.loadingMoreDesigns).toBe(true));
+    s.setUser("owner-b");
+    h.rerender({ account: "owner-b" });
+    await waitFor(() => expect(h.result.current.loading).toBe(false));
+    await act(async () => {
+      expect(await h.result.current.createDesign()).toBe("new-design");
+      gate.resolve({ designs: [makeDesign("old-private")], nextCursor: null });
+      await first;
+    });
+    expect(h.result.current.designs.map(row => row.id)).not.toContain("old-private");
+    expect(h.onError).not.toHaveBeenCalled();
+  });
+
   it("creates a design and keeps template creation separate from activation", async () => {
     server();
     const h = await editor();

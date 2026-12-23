@@ -1,3 +1,4 @@
+import { getChatCompletionParameterOverrides } from "./chat-request-policy";
 import { describe, expect, it } from "vitest";
 import {
   AZURE_OPENAI_CHAT_MODEL_ALIAS,
@@ -35,7 +36,7 @@ describe("model provider catalog", () => {
 
     expect(getModelCatalogEntry(DEFAULT_IMAGE_GENERATION_MODEL_ALIAS)).toMatchObject({
       provider: "gemini",
-      model: "gemini/gemini-3.1-flash-image-preview",
+      model: "gemini/gemini-3.1-flash-image",
       modelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
       displayLabel: "Nano Banana 2",
       capabilities: expect.objectContaining({
@@ -55,8 +56,12 @@ describe("model provider catalog", () => {
     expect(chatModels).not.toContain(DEFAULT_IMAGE_GENERATION_MODEL_ALIAS);
     expect(imageModels).toEqual([
       DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
+      "kavero-image-nano-banana-3",
+      "kavero-image-nano-banana-2-1",
       GEMINI_PRO_IMAGE_MODEL_ALIAS,
       GEMINI_2_5_FLASH_IMAGE_MODEL_ALIAS,
+      "kavero-image-openai-gpt-image-2-6-flare",
+      "kavero-image-openai-gpt-image-2-6-sunburst",
       OPENAI_GPT_IMAGE_2_MODEL_ALIAS,
       AZURE_OPENAI_GPT_IMAGE_2_MODEL_ALIAS,
     ]);
@@ -67,7 +72,6 @@ describe("model provider catalog", () => {
 
   it("exposes the current OpenAI GPT-5.6 family without changing defaults", () => {
     expect(Object.values(OPENAI_GPT_5_6_MODEL_ALIASES)).toEqual([
-      "kavero-chat-openai-gpt-5-6",
       "kavero-chat-openai-gpt-5-6-sol",
       "kavero-chat-openai-gpt-5-6-terra",
       "kavero-chat-openai-gpt-5-6-luna",
@@ -75,7 +79,6 @@ describe("model provider catalog", () => {
     expect(Object.entries(OPENAI_GPT_5_6_MODEL_ALIASES).map(([, modelAlias]) =>
       getModelCatalogEntry(modelAlias),
     )).toEqual([
-      expect.objectContaining({ provider: "openai", model: "gpt-5.6" }),
       expect.objectContaining({ provider: "openai", model: "gpt-5.6-sol" }),
       expect.objectContaining({ provider: "openai", model: "gpt-5.6-terra" }),
       expect.objectContaining({ provider: "openai", model: "gpt-5.6-luna" }),
@@ -90,4 +93,10 @@ describe("model provider catalog", () => {
       });
     }
   });
+});
+
+it.each(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"])("uses only supported tool parameters for %s", (model) => {
+  expect(modelCatalog.some((entry) => entry.provider === "openai" && entry.model === model)).toBe(true);
+  const params = getChatCompletionParameterOverrides({ model, provider: "openai", usesTools: true, temperature: 0.2 });
+  expect(params).toEqual(model === "gpt-6-luna" ? { reasoning_effort: "none" } : {});
 });

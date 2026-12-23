@@ -16,7 +16,12 @@ export type BrowserAvailableModelCatalogEntry = BrowserModelCatalogEntry & {
   };
 };
 
+export type ChatGPTStatus = {
+  id?: string; email?: string; models?: { slug: string; name: string }[]; returning?: boolean; error?: boolean;
+};
+
 export type BrowserModelProviderSettings = {
+  chatgpt?: ChatGPTStatus;
   gateway: {
     status: "disabled" | "configured" | "error";
     gateway: "litellm" | null;

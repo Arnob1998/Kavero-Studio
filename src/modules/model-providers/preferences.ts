@@ -30,6 +30,13 @@ function slotForPreferenceKey(key: keyof ModelProviderPreferenceSelection): Mode
   return key === "imageGenerationModelAlias" ? "imageGeneration" : "chatOrchestration";
 }
 
+// Retain unavailable saved choices until the owner explicitly selects a replacement.
+export function unavailableChatMessage(alias: string) {
+  if (alias === "kavero-chat-groq-example") return "Groq retired Llama 3.1 8B Instant. Choose a new chat model.";
+  if (alias === "kavero-chat-openai-gpt-5-6") return "Choose a specific OpenAI chat model to replace GPT-5.6.";
+  return null;
+}
+
 export function validateModelAliasForSlot(
   modelAlias: string,
   slot: ModelCapabilitySlot,
@@ -40,7 +47,7 @@ export function validateModelAliasForSlot(
     return {
       ok: false,
       code: "unknown-alias",
-      message: "Unknown model alias.",
+      message: unavailableChatMessage(modelAlias) ?? "Unknown model alias.",
     };
   }
 
@@ -71,7 +78,7 @@ export function getResolvedModelProviderPreferences(
 
   return {
     chatOrchestrationModelAlias:
-      validateModelAliasForSlot(chatAlias, "chatOrchestration").ok
+      unavailableChatMessage(chatAlias) || validateModelAliasForSlot(chatAlias, "chatOrchestration").ok
         ? chatAlias
         : getDefaultModelAliasForSlot("chatOrchestration"),
     imageGenerationModelAlias:
@@ -96,6 +103,7 @@ export function mergeModelProviderPreferences(
   };
 
   for (const key of Object.keys(nextSelection) as Array<keyof ModelProviderPreferenceSelection>) {
+    if (key === "chatOrchestrationModelAlias" && !input[key] && unavailableChatMessage(nextSelection[key])) continue;
     const validation = validateModelAliasForSlot(nextSelection[key], slotForPreferenceKey(key));
     if (!validation.ok) return validation;
   }

@@ -1,3 +1,7 @@
+import { managedSaveLocation } from "@/modules/storage/managed/restore-location";
+import { ownerStorageProvider } from "@/modules/storage/preference";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { workspaceStorageProvider } from "@/lib/deployment-profile";
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { getGoogleDriveAccessTokenForUser, getGoogleDriveConnection, uploadGoogleDriveFile } from "@/lib/google-drive";
@@ -8,12 +12,26 @@ import type { ManagedStorageBackend } from "@/modules/storage/managed/kavero-man
 import { StorageError, type StoredObjectRef } from "@/modules/storage/storage-provider";
 import type { SaveBatch, SaveDestination, SaveMapping, SaveOutput } from "./save-contract";
 
+// Only persist the destination identity. Tokens and backend clients stay in this request.
+export async function snapshotSaveDestination(owner: string): Promise<SaveDestination | null> {
+  try {
+    const admin = createAdminClient();
+    const provider = await ownerStorageProvider(owner, admin);
+    const storage = await resolveSaveStorage(owner, admin, undefined,
+      { env: { ...process.env, KAVERO_STORAGE_PROVIDER: provider } });
+    return storage.destination;
+  } catch {
+    // The user may have explicitly chosen Generate anyway.
+    return null;
+  }
+}
+
 export const bytesSHA = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 export type SaveStorage = { destination: SaveDestination; backend?: ManagedStorageBackend; token?: string };
 export async function resolveSaveStorage(owner: string, admin: unknown, pinned?: SaveDestination,
   options: { env?: Record<string, string | undefined>; managedBackend?: ManagedStorageBackend } = {}): Promise<SaveStorage> {
   const env = options.env ?? process.env;
-  const provider = pinned?.providerId ?? (env.KAVERO_STORAGE_PROVIDER?.trim() || "google-drive");
+  const provider = pinned?.providerId ?? workspaceStorageProvider(env);
   if (provider === "google-drive") {
     const connection = await getGoogleDriveConnection(owner);
     const token = await getGoogleDriveAccessTokenForUser(owner);
@@ -34,7 +52,7 @@ export async function resolveSaveStorage(owner: string, admin: unknown, pinned?:
     const root = await realpath(/* turbopackIgnore: true */ env.KAVERO_LOCAL_STORAGE_ROOT || "");
     const info = await stat(/* turbopackIgnore: true */ root);
     if (!env.KAVERO_LOCAL_STORAGE_ROOT || !info.isDirectory()) throw new Error("The original storage directory is unavailable.");
-    location = bytesSHA(`${root}|${info.dev}|${info.ino}`);
+    location = managedSaveLocation(bytesSHA(`${root}|${info.dev}|${info.ino}`), env.KAVERO_VERIFIED_STORAGE_RESTORE);
   } else {
     const url = env.SUPABASE_INTERNAL_URL || env.NEXT_PUBLIC_SUPABASE_URL;
     if (!url) throw new Error("Managed storage is not configured.");

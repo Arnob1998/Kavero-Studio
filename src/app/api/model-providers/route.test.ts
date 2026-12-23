@@ -120,7 +120,7 @@ describe("/api/model-providers", () => {
           theme: "dark",
           modelProviders: {
             collapsed: true,
-            chatOrchestrationModelAlias: "kavero-chat-groq-example",
+            chatOrchestrationModelAlias: "kavero-chat-groq-gpt-oss-20b",
           },
         },
         upsert,
@@ -129,7 +129,7 @@ describe("/api/model-providers", () => {
 
     const response = (await PATCH(
       jsonRequest({
-        chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+        chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
         imageGenerationModelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
       }),
     ))!;
@@ -143,7 +143,7 @@ describe("/api/model-providers", () => {
           theme: "dark",
           modelProviders: {
             collapsed: true,
-            chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+            chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
             imageGenerationModelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
           },
         },
@@ -151,7 +151,7 @@ describe("/api/model-providers", () => {
       { onConflict: "user_id" },
     );
     expect(body.selected).toEqual({
-      chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+      chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
       imageGenerationModelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
     });
   });
@@ -178,7 +178,7 @@ describe("/api/model-providers", () => {
     mocks.createAdminClient.mockReturnValue(createProviderKeyAdmin([]));
     mocks.createClient.mockResolvedValue(createSupabaseClient({ preferences: {} }));
 
-    const response = (await PATCH(jsonRequest({ chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6" })))!;
+    const response = (await PATCH(jsonRequest({ chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol" })))!;
     const body = await response.json();
 
     expect(response.status).toBe(409);

@@ -15,13 +15,14 @@ export async function deleteGalleryGeneration(
   generationId: string,
   deleteDriveFiles: boolean
 ): Promise<DeleteGalleryGenerationResult> {
-  const { data: images, error: imageError } = await supabase
+  const loadImages = () => supabase
     .from("generated_images")
     .select(
       "id, drive_file_id, drive_file_name, drive_web_view_link, drive_metadata_file_id, drive_status, storage_provider, storage_kind, storage_status, storage_ref, metadata_storage_ref",
     )
     .eq("generation_id", generationId)
     .eq("user_id", userId);
+  const { data: images, error: imageError } = await loadImages();
 
   if (imageError) {
     console.error("Unable to load gallery generation for deletion", imageError);
@@ -32,17 +33,24 @@ export async function deleteGalleryGeneration(
     return { success: false, status: 404, error: "Not found" };
   }
 
+  const targets = deleteDriveFiles ? resolveGeneratedImagesDeleteRefs(images) : null;
+  if (targets?.unsupportedRefs.length) {
+    return { success: false, status: 409, error: "Storage cannot remove all files. Gallery records were kept." };
+  }
+
   const preparationError = await prepareSaveDeletion(userId, generationId, null, deleteDriveFiles);
   if (preparationError) return { success: false, status: 409, error: preparationError };
 
-  if (deleteDriveFiles) {
-    const { googleDriveFileIds, managedObjectRefs, unsupportedRefs } =
-      resolveGeneratedImagesDeleteRefs(images);
-    if (unsupportedRefs.length > 0) {
-      console.warn("Skipping unsupported gallery generation storage refs during delete", unsupportedRefs);
-    }
-
-    const driveAccountIds = images.flatMap(item => {
+  let removedRecords = images.length;
+  if (targets) {
+    // A final variant may have been published between the first read and the
+    // deletion claim. Use the frozen set and keep the records on a failed read.
+    const { data: claimed, error } = await loadImages();
+    if (error || !claimed?.length) return { success: false, status: 409, error: "Could not confirm the files to remove. Refresh Gallery and try again." };
+    const { googleDriveFileIds, managedObjectRefs, unsupportedRefs } = resolveGeneratedImagesDeleteRefs(claimed);
+    if (unsupportedRefs.length) return { success: false, status: 409, error: "Storage cannot remove all files. Gallery records were kept." };
+    removedRecords = claimed.length;
+    const driveAccountIds = claimed.flatMap(item => {
       return [item.storage_ref, item.metadata_storage_ref].flatMap(value => {
         const ref = value as { providerId?: string; metadata?: { driveAccountId?: unknown } } | null;
         return ref?.providerId === "google-drive" && typeof ref.metadata?.driveAccountId === "string" ? [ref.metadata.driveAccountId] : [];
@@ -87,13 +95,7 @@ export async function deleteGalleryGeneration(
         refs: managedObjectRefs,
         dependencies: dependenciesResult.dependencies,
       });
-      if (managedDelete.unsupportedRefs.length > 0) {
-        console.warn(
-          "Skipping unsupported managed gallery generation storage refs during delete",
-          managedDelete.unsupportedRefs,
-        );
-      }
-      if (!managedDelete.ok) {
+      if (!managedDelete.ok || managedDelete.unsupportedRefs.length > 0) {
         console.error("Unable to delete gallery generation files from managed storage", managedDelete);
         return {
           success: false,
@@ -118,7 +120,7 @@ export async function deleteGalleryGeneration(
   return {
     success: true,
     removed: true,
-    removedRecords: images.length,
+    removedRecords,
     driveFilesDeleted: deleteDriveFiles,
   };
 }

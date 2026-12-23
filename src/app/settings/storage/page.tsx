@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { brand } from "@/lib/brand";
+import { createClient } from "@/lib/supabase/server";
+import { storageCapabilities, userStorageProvider } from "@/modules/storage/preference";
 import { getDeploymentProfile } from "@/lib/deployment-profile";
 import { getSettingsCopy } from "../settings-copy";
 import { SettingsShell } from "../settings-shell";
@@ -15,7 +17,11 @@ export const metadata: Metadata = {
 
 export default async function StorageSettingsPage({ searchParams }: { searchParams?: Promise<{ next?: string; storage?: string; drive?: string }> } = {}) {
   const params = searchParams ? await searchParams : {};
-  const settingsCopy = getSettingsCopy(getDeploymentProfile());
+  const profile = getDeploymentProfile();
+  const { data: { user } } = await (await createClient()).auth.getUser();
+  const caps = storageCapabilities();
+  const managed = userStorageProvider(user) === "kavero-managed";
+  const settingsCopy = getSettingsCopy(profile, managed);
 
   return (
     <SettingsShell
@@ -23,7 +29,7 @@ export default async function StorageSettingsPage({ searchParams }: { searchPara
       title="Storage"
       description={settingsCopy.storagePageDescription}
     >
-      <StorageSettingsPanel deploymentProfile={settingsCopy.deploymentProfile} next={params.next} initialResult={(params.storage ?? params.drive) === "connected" ? "connected" : (params.storage ?? params.drive) === "error" ? "error" : undefined} />
+      <StorageSettingsPanel managed={managed} chooser={caps.managed && (caps.drive || !managed)} local={caps.local} driveEnabled={caps.drive} next={params.next} initialResult={(params.storage ?? params.drive) === "connected" ? "connected" : (params.storage ?? params.drive) === "error" ? "error" : undefined} />
     </SettingsShell>
   );
 }

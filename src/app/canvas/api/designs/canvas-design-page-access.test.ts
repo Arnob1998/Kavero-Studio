@@ -71,8 +71,9 @@ describe("canvas design/page route access", () => {
     vi.unstubAllEnvs();
   });
 
-  it("allows Local-first free users without Google Drive through design and page routes", async () => {
-    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
+  it.each(["local-first", "cloud"])("allows managed design and page routes without Google Drive on %s", async profile => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", profile);
+    vi.stubEnv("KAVERO_STORAGE_PROVIDER", "kavero-managed");
     const admin = createCanvasAdmin({ plan: "free", driveStatus: null });
     mocks.createAdminClient.mockReturnValue(admin);
 
@@ -235,10 +236,10 @@ describe("canvas design/page route access", () => {
     });
   });
 
-  it("defaults invalid deployment profiles to Cloud and does not infer Local-first from storage envs", async () => {
+  it("keeps Drive as the default when only the managed backend is configured", async () => {
     vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "LOCAL-FIRST");
     vi.stubEnv("KAVERO_AUTH_MODE", "password");
-    vi.stubEnv("KAVERO_STORAGE_PROVIDER", "kavero-managed");
+    vi.stubEnv("KAVERO_STORAGE_PROVIDER", undefined);
     vi.stubEnv("KAVERO_MANAGED_STORAGE_BACKEND", "local-filesystem");
     vi.stubEnv("KAVERO_LOCAL_STORAGE_ROOT", "C:\\kavero-storage");
     const admin = createCanvasAdmin({ plan: "free", driveStatus: null });
@@ -279,6 +280,7 @@ function createCanvasAdmin({ plan, driveStatus }: { plan: Plan; driveStatus: Dri
   }));
 
   return {
+    auth: { admin: { getUserById: async (id: string) => ({ data: { user: { id, app_metadata: {} } } }) } },
     from,
     rpc,
     __mocks: {

@@ -32,10 +32,14 @@ export const setupLocalModels = [
 ];
 export const setupApiModels = [
   { provider: "gemini", value: "kavero-image-generation-default", label: "Nano Banana 2" },
+  { provider: "gemini", value: "kavero-image-nano-banana-3", label: "Nano Banana 3" },
+  { provider: "gemini", value: "kavero-image-nano-banana-2-1", label: "Nano Banana 2.1" },
   { provider: "gemini", value: "kavero-image-gemini-3-pro", label: "Nano Banana Pro" },
   { provider: "gemini", value: "kavero-image-gemini-2-5-flash", label: "Nano Banana" },
+  { provider: "openai", value: "kavero-image-openai-gpt-image-2-6-flare", label: "GPT Image 2.6 Flare" },
+  { provider: "openai", value: "kavero-image-openai-gpt-image-2-6-sunburst", label: "GPT Image 2.6 Sunburst" },
   { provider: "openai", value: "kavero-image-openai-gpt-image-2", label: "GPT Image 2" },
-  { provider: "azure-openai-image", value: "kavero-image-azure-gpt-image-2", label: "Azure GPT Image 2" },
+  { provider: "azure-openai-image", value: "kavero-image-azure-gpt-image-2", label: "Azure OpenAI image deployment" },
 ];
 
 function gatewayProviderEnv(inputs = {}) {
@@ -191,6 +195,9 @@ export async function promptForGatewayProviders({ prompts, inputs, target = "gat
           { value: "gpt-4o", label: "GPT-4o family" },
           { value: "gpt-4.1", label: "GPT-4.1 family" },
           { value: "gpt-5", label: "GPT-5 family" },
+          { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
+          { value: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
+          { value: "gpt-6-luna", label: "GPT-6 Luna" },
           { value: "gpt-5.6-sol", label: "GPT-5.6 Sol" },
           { value: "gpt-5.6-terra", label: "GPT-5.6 Terra" },
           { value: "gpt-5.6-luna", label: "GPT-5.6 Luna" },
@@ -211,8 +218,8 @@ export async function promptForGatewayProviders({ prompts, inputs, target = "gat
     inputs.AZURE_IMAGE_API_VERSION = assertNotCanceled(
       await prompts.text({
         message: "Azure image-slot API version",
-        initialValue: "2024-02-01",
-        placeholder: "2024-02-01",
+        initialValue: "2025-04-01-preview",
+        placeholder: "2025-04-01-preview",
       }),
       prompts,
     );
@@ -220,7 +227,17 @@ export async function promptForGatewayProviders({ prompts, inputs, target = "gat
       await prompts.text({ message: "Azure image-slot deployment name" }),
       prompts,
     );
-    inputs.AZURE_IMAGE_BASE_MODEL = "gpt-image-2";
+    inputs.AZURE_IMAGE_BASE_MODEL = assertNotCanceled(
+      await prompts.select({
+        message: "Which model does the Azure image deployment use?",
+        options: [
+          { value: "gpt-image-2", label: "GPT Image 2" },
+          { value: "gpt-image-2.5-flare", label: "GPT Image 2.5 Flare" },
+          { value: "gpt-image-2.5-sunburst", label: "GPT Image 2.5 Sunburst" },
+        ],
+      }),
+      prompts,
+    );
   }
 
   return selectedProviders;

@@ -25,3 +25,9 @@ export function getDeploymentProfile(env: DeploymentProfileEnv = process.env): D
 export function isLocalFirstDeploymentProfile(profile?: DeploymentProfile | null) {
   return profile === "local-first";
 }
+
+/** The deployment profile controls auth and defaults. Storage may be operator-managed on either profile. */
+export function workspaceStorageProvider(env: DeploymentProfileEnv = process.env) {
+  return env.KAVERO_STORAGE_PROVIDER?.trim() ||
+    (isLocalFirstDeploymentProfile(getDeploymentProfile(env)) ? "kavero-managed" : "google-drive");
+}

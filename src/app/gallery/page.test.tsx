@@ -51,7 +51,7 @@ describe("GalleryPage", () => {
     expect(mockGetGalleryData).not.toHaveBeenCalled();
   });
 
-  it("keeps Cloud/default gated on an active Google Drive connection", async () => {
+  it("keeps history visible and offers storage setup only on request", async () => {
     mockSupabaseUser({ id: "user-1" });
     mockGetGalleryData.mockResolvedValue(
       galleryData({
@@ -62,15 +62,11 @@ describe("GalleryPage", () => {
 
     await renderGalleryPage();
 
-    expect(screen.getByRole("heading", { name: "Connect Google Drive" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Connect Drive" })).toHaveAttribute(
-      "href",
-      "/api/google-drive/connect?next=/gallery",
-    );
-    expect(screen.queryByText("A local-first gallery prompt")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect storage" })).toBeInTheDocument();
+    expect(screen.getByText("A local-first gallery prompt")).toBeInTheDocument();
   });
 
-  it("defaults invalid deployment profiles to Cloud and does not infer Local-first from storage envs", async () => {
+  it("honors managed storage independently of an invalid profile", async () => {
     vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "LOCAL-FIRST");
     vi.stubEnv("KAVERO_STORAGE_PROVIDER", "kavero-managed");
     vi.stubEnv("KAVERO_MANAGED_STORAGE_BACKEND", "local-filesystem");
@@ -85,8 +81,8 @@ describe("GalleryPage", () => {
 
     await renderGalleryPage();
 
-    expect(screen.getByRole("heading", { name: "Connect Google Drive" })).toBeInTheDocument();
-    expect(screen.queryByText("A local-first gallery prompt")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Connect Google Drive" })).not.toBeInTheDocument();
+    expect(screen.getByText("A local-first gallery prompt")).toBeInTheDocument();
   });
 
   it("renders Local-first Gallery history without an active Google Drive connection", async () => {
@@ -104,8 +100,8 @@ describe("GalleryPage", () => {
 
     expect(screen.queryByRole("heading", { name: "Connect Google Drive" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Gallery" })).toBeInTheDocument();
-    expect(screen.getByText("Kavero storage")).toBeInTheDocument();
-    expect(screen.getByText("Generated images saved through Kavero storage.")).toBeInTheDocument();
+    expect(screen.getByText("Saved work")).toBeInTheDocument();
+    expect(screen.getByText("Browse saved images, prompts and settings.")).toBeInTheDocument();
     expect(screen.getByText("A local-first gallery prompt")).toBeInTheDocument();
   });
 
@@ -123,14 +119,28 @@ describe("GalleryPage", () => {
     await renderGalleryPage();
 
     expect(screen.getByRole("heading", { name: "No saved generations yet" })).toBeInTheDocument();
-    expect(screen.getByText("Kavero storage")).toBeInTheDocument();
+    expect(screen.getByText("Saved work")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Generate an image and it will appear here from Kavero storage with its prompt and settings.",
+        "Generate an image to see it here with its prompt and settings.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Connect Google Drive" })).not.toBeInTheDocument();
     expect(screen.queryByText(/Drive is connected/i)).not.toBeInTheDocument();
+  });
+  it("separates a failed storage check from missing storage", async () => {
+    mockSupabaseUser({ id: "user-1" });
+    mockGetGalleryData.mockResolvedValue({ ...galleryData({ connection: null, runs: [run()] }), storageError: true });
+    await renderGalleryPage({ page: "2" });
+    expect(screen.getByText("A local-first gallery prompt")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Retry storage check" })).toHaveAttribute("href", "/gallery?page=2");
+    expect(screen.queryByRole("button", { name: "Connect storage" })).toBeNull();
+  });
+  it("preserves a selected generation on history failure", async () => {
+    mockSupabaseUser({ id: "user-1" });
+    mockGetGalleryData.mockRejectedValueOnce(new Error("offline"));
+    await renderGalleryPage({ generation: "original" });
+    expect(screen.getByRole("link", { name: "Retry loading history" })).toHaveAttribute("href", "/gallery?generation=original");
   });
   it("exposes older history through pagination links", async () => {
     mockSupabaseUser({ id: "user-1" });
@@ -165,18 +175,18 @@ function mockSupabaseUser(user: { id: string } | null) {
 }
 
 function galleryData({
-  connection = { folder_name: "Kavero Gallery", google_email: "user@example.com", status: "active" },
+  connection = { folder_name: "Kavero Gallery", google_email: "user@example.com", status: "active", folder_status: "available" },
   runs = [],
   metadata = { plan: "free" },
   generationCount = runs.length,
 }: {
-  connection?: { folder_name: string; google_email: string | null; status: string } | null;
+  connection?: { folder_name: string; google_email: string | null; status: string; folder_status: string } | null;
   runs?: GalleryRun[];
   metadata?: { plan: string } | null;
   generationCount?: number | null;
 }) {
   return {
-    connection,
+    connection, storageError: false,
     runs,
     metadata,
     generationCount,

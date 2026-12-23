@@ -51,6 +51,12 @@ export async function POST(request: Request) {
   if (!admin) return response;
 
   const canvasJson = normalizeCanvasJson(parsed.data.canvas_json);
+  if (canvasJson.includes("/api/gallery/images/")) {
+    const links = await admin.rpc("canvas_gallery_links_ready");
+    if (links.error || links.data !== true) {
+      return jsonError("Apply the Canvas Gallery links database migration before linking saved images.", 503);
+    }
+  }
   const { data: design, error: designError } = await admin
     .from("canvas_designs")
     .insert({
@@ -65,6 +71,9 @@ export async function POST(request: Request) {
     .select("id, name, canvas_json, width, height, thumbnail_url, metadata, created_at, updated_at")
     .single();
 
+  if (designError?.message === "canvas-gallery-source-unavailable") {
+    return jsonError("This image is no longer available in your Gallery. Refresh your history.", 409);
+  }
   if (designError || !design) return jsonError("Unable to create design.", 500);
 
   const { error: pageError } = await admin.from("canvas_pages").insert({

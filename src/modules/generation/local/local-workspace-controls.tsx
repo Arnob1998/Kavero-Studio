@@ -1,5 +1,6 @@
 "use client";
 import Link from 'next/link';
+import { SaveNotice } from '../components/save-notice';
 import { useEffect, useRef } from 'react';
 import { Save, Square, Loader2, RefreshCw, Sparkles, X } from 'lucide-react';
 import { LocalModelSetup } from './local-model-setup';
@@ -10,8 +11,12 @@ export function LocalWorkspaceActions({runtime:r}:{runtime:LocalGenerationRuntim
  return <div className="mt-3 flex flex-wrap items-center justify-center gap-3">
   {r.error&&<p role="alert" className="w-full text-xs text-amber-200">{r.error}</p>}
   {r.retained&&!r.job&&<button className={button} disabled={r.busy} onClick={()=>void r.submit()}><RefreshCw size={16} strokeWidth={1.75} aria-hidden/>Check submission</button>}
-  <p role="status" className="text-xs text-white/60">{localJobMessage(r.job,r.reconnecting,r.save,r.ready)}</p>
-  {r.generated&&r.save.state!=='saved'&&<button className={button} disabled={r.busy||r.save.state==='saving'||!r.ready?.saveAvailable} onClick={()=>void r.saveImage()}>{r.save.state==='saving'?<Loader2 size={16} aria-hidden className="animate-spin"/>:<Save size={16} strokeWidth={1.75} aria-hidden/>}{r.save.state==='save-failed'?'Retry save':'Save to Gallery'}</button>}
+  {r.save.state === "saved" || (r.save.state === "save-failed" && r.generated && r.ready?.saveAvailable) ? (
+    <SaveNotice key={r.job?.id + r.save.state} title={localJobMessage(r.job,r.reconnecting,r.save,r.ready)}
+      retry={r.save.state === "save-failed" && r.ready?.saveAvailable ? () => void r.saveImage() : undefined}
+      busy={r.busy} />
+  ) : <p role="status" className="text-xs text-white/60">{localJobMessage(r.job,r.reconnecting,r.save,r.ready)}</p>}
+  {r.generated&&r.save.state!=='saved'&&r.save.state!=='save-failed'&&<button className={button} disabled={r.busy||r.save.state==='saving'||!r.ready?.saveAvailable} onClick={()=>void r.saveImage()}>{r.save.state==='saving'?<Loader2 size={16} aria-hidden className="animate-spin"/>:<Save size={16} strokeWidth={1.75} aria-hidden/>}Save to Gallery</button>}
   {r.save.state==='saved'&&!r.save.historyRemoved&&<Link href="/gallery" className={button}>Open Gallery</Link>}
   {r.job&&!r.terminal&&!r.generated&&<button className={button} disabled={r.busy||r.job.state==='cancel-requested'} onClick={()=>void r.cancel()}><Square size={15} strokeWidth={1.75} aria-hidden/>Cancel generation</button>}
   {r.terminal&&<button className={button} disabled={r.busy} onClick={r.clear}><Sparkles size={16} strokeWidth={1.75} aria-hidden/>Create another</button>}
