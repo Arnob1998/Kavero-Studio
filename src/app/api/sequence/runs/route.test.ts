@@ -1,3 +1,4 @@
+import * as evidence from "@/modules/model-providers/server/operation-evidence";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { getUser, maybeSingle, save, load, getResolvedModelProviderPreferences, validateSequenceCapabilities } = vi.hoisted(() => ({
@@ -90,6 +91,12 @@ beforeEach(() => {
   });
   validateSequenceCapabilities.mockReturnValue([]);
   save.mockImplementation(async (record) => ({ status: "saved", record }));
+});
+
+// Existing transport and persistence cases assume the deployment passed its probe.
+beforeEach(() => {
+  const checked = vi.spyOn(evidence, "requireSequenceEvidence").mockReturnValue(null);
+  return () => checked.mockRestore();
 });
 
 describe("sequence run freeze API", () => {

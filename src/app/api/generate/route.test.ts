@@ -1,5 +1,6 @@
 vi.mock("@/modules/generation/services/submission-service", () => ({ beginGenerationSubmission: mocks.beginSubmission }));
 vi.mock("@/modules/generation/persistence/persist-generated-images", () => ({ persistGeneratedImages: mocks.persist }));
+import * as evidence from "@/modules/model-providers/server/operation-evidence";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_IMAGE_GENERATION_MODEL_ALIAS } from "@/modules/model-providers";
 
@@ -326,6 +327,12 @@ async function json(response: Response) {
   return response.json() as Promise<Record<string, unknown>>;
 }
 
+// Existing transport and persistence cases assume the deployment passed its probe.
+beforeEach(() => {
+  const checked = vi.spyOn(evidence, "requireEvidence").mockReturnValue(null);
+  return () => checked.mockRestore();
+});
+
 describe("/api/generate POST", () => {
   afterEach(() => vi.unstubAllEnvs());
   let supabase: ReturnType<typeof createSupabaseClient>;
@@ -424,6 +431,14 @@ describe("/api/generate POST", () => {
     expect(response.status).toBe(401);
     await expect(json(response)).resolves.toMatchObject({ error: "Sign in to generate images." });
     expect(mocks.getUserProviderApiKey).not.toHaveBeenCalled();
+  });
+
+  it("blocks missing capability evidence before provider traffic", async () => {
+    vi.mocked(evidence.requireEvidence).mockRestore();
+    const response = await POST(request(validBody()));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({code:"verification-required", error:expect.stringMatching(/verif/i)});
+    expect(mocks.generateContent).not.toHaveBeenCalled();
   });
 
   it("returns the current provider-key error when Gemini key is missing", async () => {

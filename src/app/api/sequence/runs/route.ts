@@ -1,3 +1,4 @@
+import { requireSequenceEvidence } from "@/modules/model-providers/server/operation-evidence";
 import { createClient } from "@/lib/supabase/server";
 import { getResolvedModelProviderPreferences } from "@/modules/model-providers";
 import { getImageModelCapabilities } from "@/modules/model-providers/image-capabilities";
@@ -64,6 +65,8 @@ export async function POST(request: Request) {
   }
 
   const now = new Date().toISOString();
+  const blocked = await requireSequenceEvidence(input.plannerModelAlias, input.imageModelAlias, input.references.map(item=>item.mimeType),user.id);
+  if (blocked) return blocked;
   const sequenceId = crypto.randomUUID();
   const revisionId = crypto.randomUUID();
   const record: SequencePersistenceRecord = {
@@ -180,6 +183,8 @@ export async function PUT(request: Request) {
       plannerImages: plan.references.map((reference) => ({ mimeType: reference.source.mimeType, byteSize: reference.source.byteSize })),
       executionUsesReferences: plan.references.length > 0,
     });
+    const blocked = await requireSequenceEvidence(plan.plannerModelAlias, plan.imageModelAlias, plan.references.map(item=>item.source.mimeType),user.id);
+    if (blocked) return blocked;
     if (issues.length > 0) return jsonError("The frozen models are no longer eligible for Sequence.", 409, issues);
   }
 

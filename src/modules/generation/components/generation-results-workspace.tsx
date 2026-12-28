@@ -6,6 +6,7 @@ import { RiDownloadLine, RiLayoutGridLine, RiSparklingLine } from "@remixicon/re
 import { Button, ButtonLink } from "@/components/base/buttons/button";
 import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/scroll-fade";
 import { savedImageId } from "../persistence/history";
+import { visibleTo } from "../persistence/recovery";
 import { CanvasAction, ResultDetails } from "./result-details";
 import { cx } from "@/utils/cx";
 import { brand } from "@/lib/brand";
@@ -200,8 +201,7 @@ export function GenerationResultsWorkspace({
     : null;
   const editable = allowVariations && runModel?.provider === "gemini" && runModel.supportsReferenceEditing;
   const canEditFocusedImage = focusedImage && editable;
-  const owner = canvasOwner && (!run?.ownerId || run.ownerId === canvasOwner)
-    && (!run?.saveRecovery || run.saveRecovery.ownerId === canvasOwner) ? canvasOwner : null;
+  const owner = canvasOwner && (!run || visibleTo(run, canvasOwner)) ? canvasOwner : null;
 
   useEffect(() => {
     if (!focusedImage || sourceOpen || isEditing) return;

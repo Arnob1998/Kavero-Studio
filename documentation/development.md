@@ -93,6 +93,27 @@ docker                     Local Supabase Compose support
 scripts                    Setup, bootstrap, and verification helpers
 ```
 
+### Architecture and save recovery
+
+Run `pnpm run check:quality` with Node 24.11.1 and pnpm 11.5.2. It runs the dependency checks, TypeScript and focused Gallery tests used by the Windows pull request workflow. See the [generation glossary](../GLOSSARY.md) for the difference between an output and a saved Gallery image.
+
+- Keep runtime imports acyclic. Put shared behavior in a module that routes can import. Modules, shared UI and libraries should not import from the route tree.
+- Generation controls and browser stores reach server saves through the save endpoint. Server saves must work without the browser's drafts or UI. Type-only references can cross this seam.
+- When retrying a save, confirm both identities and the response status before releasing retained bytes. A save retry must never request another generation.
+
+The [dependency rules](../.dependency-cruiser.cjs) check runtime imports, including indirect paths between browser and server save code. `pnpm run check:architecture` runs with zero exceptions. Routes can import modules. Shared modules cannot import routes.
+
+Generate, Gallery and Settings use the [storage dialog](../src/modules/storage/components/storage-dialog.tsx). The [connection module](../src/modules/storage/connection.ts) owns safe return paths and status interpretation. Generate opens authorization in a separate tab to keep the draft available. Studio checks provider availability and validates the signed-in owner and selected folder in [server actions](../src/modules/storage/storage-actions.ts).
+
+For changes affecting save recovery, also run the following from the repository root with local Docker Compose and Playwright Chromium installed. The disposable fixtures use a fake provider and require no live account.
+
+```sh
+node scripts/verify-generation-retry.mjs sync
+node scripts/verify-generation-retry.mjs queue
+node scripts/verify-generation-retry.mjs download
+node scripts/verify-generation-save-sql.mjs
+```
+
 ## Checks and alternative services
 
 ```bash
@@ -136,6 +157,11 @@ pnpm supabase:local:smoke
 | `pnpm dev` | Start the Next.js development server. |
 | `pnpm build` | Build for production. |
 | `pnpm start` | Start the production server. |
+| `pnpm run check:quality` | Run architecture, type, Gallery and storage checks. |
+| `pnpm run check:storage` | Test connection decisions, provider behavior and draft preservation across Generate, Gallery and Settings. |
+| `node scripts/verify-generation-retry.mjs storage` | Exercise reconnect in Chromium with a disposable local account and simulated Drive responses. Require one passing test, a preserved prompt and zero provider calls. |
+| `pnpm run check:architecture` | Reject new dependency violations. |
+| `pnpm run check:gallery` | Test preview compatibility, [generation recovery](../src/modules/generation/RECOVERY.md), dismissal and save retries. |
 | `pnpm test` | Run Vitest. |
 | `pnpm test:smoke` | Run Playwright smoke tests. |
 

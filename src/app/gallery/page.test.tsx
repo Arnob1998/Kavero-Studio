@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GalleryImage, GalleryRun } from "@/modules/gallery/types";
 import GalleryPage from "./page";
@@ -28,6 +28,11 @@ vi.mock("@/modules/gallery/persistence/get-gallery-data", () => ({
 const mockCreateClient = vi.mocked(createClient);
 const mockGetGalleryData = vi.mocked(getGalleryData);
 
+vi.mock("@/modules/storage/storage-actions", () => ({
+  storageOptions: vi.fn(async () => ({ owner: "first", managed: false, drive: true, current: "google-drive",
+    local: false, localGeneration: false, driveError: false, folder: null, email: null })),
+  chooseStorage: vi.fn(),
+}));
 describe("GalleryPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -49,6 +54,21 @@ describe("GalleryPage", () => {
       "/auth/login?next=/gallery",
     );
     expect(mockGetGalleryData).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["active", "missing"],
+    ["reconnect_required", "available"],
+  ])("offers reconnect for %s Drive with a %s folder without losing Gallery history", async (status, folder_status) => {
+    mockSupabaseUser({ id: "user-1" });
+    mockGetGalleryData.mockResolvedValue(galleryData({ runs: [run()], connection: {
+      folder_name: "Kavero Gallery", google_email: null, status, folder_status,
+    } }));
+    await renderGalleryPage({ page: "2" });
+    expect(screen.getByText("A local-first gallery prompt")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect storage" }));
+    expect(await screen.findByText("Reconnect Google Drive")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue with Google" })).toBeEnabled();
   });
 
   it("keeps history visible and offers storage setup only on request", async () => {

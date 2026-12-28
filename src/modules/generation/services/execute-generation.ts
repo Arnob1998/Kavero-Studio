@@ -1,3 +1,4 @@
+import { requireEvidence } from "@/modules/model-providers/server/operation-evidence";
 import type { SaveDestination } from "../persistence/save-contract";
 import { snapshotSaveDestination } from "../persistence/save-storage";
 import { beginGenerationSubmission } from "@/modules/generation/services/submission-service";
@@ -274,6 +275,8 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
   if (getImageModelCapabilitiesByLegacyModel(input.model)?.provider !== "gemini") {
     return jsonError("The selected image model requires the configured model gateway.", 503);
   }
+  const blocked = await requireEvidence({alias:selection.modelAlias, operation:"text-to-image", settings:input}, "direct-gemini", {userId,apiKey});
+  if (blocked) return blocked;
   const registration = await beginGenerationSubmission(userId, input, { ...selection, transport: "direct-gemini" });
   if ("response" in registration) return registration.response;
   const submission = registration.operation;
@@ -474,6 +477,8 @@ async function handleGatewayGeneration({
     return createSafeRuntimeCredentialFailureResponse("Image generation", prepared);
   }
   const { transformRequestBody, credentialSource } = prepared;
+  const blocked = await requireEvidence({alias:selection.modelAlias, operation:"text-to-image", settings:input}, credentialSource, {userId,resolution:credentials});
+  if (blocked) return blocked;
   const registration = await beginGenerationSubmission(userId, input, { ...selection, transport: "gateway" });
   if ("response" in registration) return registration.response;
   const submission = registration.operation;

@@ -7,6 +7,21 @@ const row = { ownerId: "a", clientRunId: "original-id", createdAt: "2026-12-13",
 const body = { clientRunId: "original-id", count: 1 };
 beforeEach(() => { vi.resetAllMocks(); store.load.mockResolvedValue([row]); store.retain.mockResolvedValue(undefined); store.forget.mockResolvedValue(undefined); vi.stubGlobal("fetch", vi.fn(async () => Response.json({ images: [{ variant: 1 }] }))); });
 afterEach(() => vi.unstubAllGlobals());
+it.each([
+  { ids: ["a"], complete: false },
+  { ids: ["a", "a"], complete: false },
+  { ids: ["a", "other"], complete: false },
+  { ids: ["b", "a"], complete: true },
+])("requires complete receipt coverage for $ids", async ({ ids, complete }) => {
+  const hook = renderHook(() => useGenerationSubmissions("a", () => true, vi.fn()));
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+    images: [{ id: "a", variant: 1 }, { id: "b", variant: 2 }],
+    saveRecovery: { ownerId: "a", batchId: "batch", outputs: ids.map((outputId, i) =>
+      ({ outputId, imageId: "image-" + i, state: "saved" })) },
+  }));
+  await act(async () => { await hook.result.current.submit({ ...body, count: 2 }, "generation", "a"); });
+  expect(store.forget).toHaveBeenCalledTimes(complete ? 1 : 0);
+});
 it("retains identity before one POST and never replays a lost response", async () => {
   const hook = renderHook(() => useGenerationSubmissions("a", () => true, vi.fn()));
   await waitFor(() => expect(hook.result.current.records).toHaveLength(1));
@@ -85,4 +100,13 @@ it("forgets a confirmed no-worker rejection without retrying the POST", async ()
   expect(store.forget).toHaveBeenCalledWith("a", "original-id");
   expect(hook.result.current.records).toEqual([]);
   hook.unmount();
+});
+
+it("does not discard the submission on a completed queue label alone", async () => {
+  const queue = { jobs: [{ state: "completed", client_key: row.clientRunId }] } as unknown as Parameters<typeof useGenerationSubmissions>[3];
+  const hook = renderHook(() => useGenerationSubmissions("a", () => true, vi.fn(), queue));
+  await waitFor(() => expect(store.load).toHaveBeenCalled());
+  await act(async () => {});
+  expect(store.forget).not.toHaveBeenCalled();
+  expect(hook.result.current.records).toEqual([row]);
 });

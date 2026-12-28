@@ -16,7 +16,7 @@ function canFallbackToModelList(error: unknown) {
   );
 }
 
-export async function POST() {
+export async function POST(request?: Request) {
   const supabase = await createClient();
   const {
     data: { user },
@@ -25,6 +25,16 @@ export async function POST() {
 
   if (userError || !user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  if (request?.headers.get("X-Kavero-Check") === "capability") {
+    if (request.headers.get("X-Kavero-Owner") !== user.id) {
+      return Response.json({error:"Account changed. Reload before continuing."},{status:409});
+    }
+    const {personalProbe} = await import("@/modules/generation/services/personal-probe");
+    const body:unknown = await request.json().catch(()=>null);
+    const signal = request.signal;
+    return personalProbe(user.id,body,work=>work(signal));
   }
 
   const checkedAt = new Date().toISOString();

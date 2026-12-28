@@ -53,6 +53,22 @@ describe("/api/model-providers", () => {
     }
   });
 
+  it("saves incomplete registrations independently of selections and refuses forged evidence", async () => {
+    const upsert = vi.fn().mockResolvedValue({error:null});
+    mocks.createClient.mockResolvedValue(createSupabaseClient({preferences:{theme:"dark"}, upsert}));
+    const model = {name:"Experimental", declares:["plan"]};
+    const saved = (await PATCH(jsonRequest({registeredModels:[model]})))!;
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({
+      registeredModels:[{model, verified:[], runtime:"unknown"}],
+      verification:{planner:false, renderer:false},
+    });
+    expect(upsert.mock.calls[0][0].preferences).toMatchObject({theme:"dark", registeredModels:[model]});
+    const forged = (await PATCH(jsonRequest({registeredModels:[{...model, verified:["plan"]}]})))!;
+    expect(forged.status).toBe(400);
+    expect(upsert).toHaveBeenCalledTimes(1);
+  });
+
   it("requires auth", async () => {
     mocks.createClient.mockResolvedValue(createSupabaseClient({ user: null }));
 

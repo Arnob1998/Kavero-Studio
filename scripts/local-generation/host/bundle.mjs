@@ -11,7 +11,7 @@ export const WORKER_SOURCES=[
   'src/modules/model-providers/local/job-snapshot.ts',
   'scripts/local-generation/host/imports.mjs','scripts/local-generation/model-imports.mjs','scripts/local-generation/model-discovery.mjs','scripts/local-generation/model-catalog.mjs','scripts/local-generation/models.json','src/modules/model-providers/local/model-contract.ts',
   'scripts/local-generation/host/selection.mjs','scripts/local-generation/host/agent.mjs','scripts/local-generation/host/activation.mjs','scripts/local-generation/host/model-package.mjs',
-  'scripts/local-generation/worker.mjs','scripts/local-generation/ledger.mjs','scripts/local-generation/profile.mjs','scripts/local-generation/profile.json','scripts/local-generation/hardware.mjs',
+  'scripts/local-generation/worker.mjs','scripts/local-generation/capability.mjs','scripts/local-generation/ledger.mjs','scripts/local-generation/profile.mjs','scripts/local-generation/profile.json','scripts/local-generation/hardware.mjs',
   'scripts/local-generation/staging.mjs','scripts/local-generation/protocol.mjs',
   'scripts/local-generation/install/filesystem.mjs','scripts/local-generation/install/manifest.mjs',
   'src/modules/model-providers/local/png.ts','src/modules/model-providers/local/failure.ts',

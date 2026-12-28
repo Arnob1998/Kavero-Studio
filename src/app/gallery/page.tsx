@@ -1,5 +1,5 @@
-import { StorageButton } from "@/app/settings/storage/storage-dialog";
-import { storageSettingsUrl } from "@/modules/storage/connection";
+import { StorageButton } from "@/modules/storage/components/storage-dialog";
+import { galleryStorageAction, storageSettingsUrl } from "@/modules/storage/connection";
 import { userStorageProvider } from "@/modules/storage/preference";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
@@ -63,9 +63,10 @@ export default async function GalleryPage({
   if (!history) return <GalleryShell>
     <EmptyState title="Couldn’t load Gallery history" description="Try loading your saved generations again." actionHref={next} actionLabel="Retry loading history" />
   </GalleryShell>;
-  const { connection, runs, generationCount, page, totalPages, storageError } = history;
-  const reconnect = connection?.status === "reconnect_required" || connection?.folder_status === "missing";
-  const needsStorage = !storageError && (reconnect || (!managed && connection?.status !== "active"));
+  const { runs, generationCount, page, totalPages, storageError } = history;
+  const storageAction = galleryStorageAction(history, managed);
+  const reconnect = storageAction === "reconnect";
+  const needsStorage = !!storageAction;
 
   const folders = getGalleryFolders(runs);
   const selectedFolder = selectedGenerationId

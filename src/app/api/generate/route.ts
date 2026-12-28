@@ -1,3 +1,4 @@
+import { requireEvidence } from "@/modules/model-providers/server/operation-evidence";
 import { checkGenerationRate } from "@/lib/generation-rate";
 import { createClient } from "@/lib/supabase/server";
 import { executeGeneration, jsonError, loadImageModelSelection, parseGenerateInput, staleModelSelectionResponse } from "@/modules/generation/services/execute-generation";
@@ -30,6 +31,8 @@ export async function POST(request: Request): Promise<Response> {
     const parsed = await parseGenerateInput(request);
     if ("response" in parsed) return parsed.response;
     if (parsed.input.modelAlias !== selection.modelAlias) return staleModelSelectionResponse(selection);
+    const blocked = await requireEvidence({alias:selection.modelAlias, operation:"text-to-image", settings:parsed.input}, undefined, {userId:user.id});
+    if (blocked) return blocked;
     return enqueueGeneration(user.id, parsed.input);
   }
   return executeGeneration(request, user.id, selection);

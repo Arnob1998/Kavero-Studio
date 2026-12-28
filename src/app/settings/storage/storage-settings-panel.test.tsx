@@ -1,4 +1,4 @@
-vi.mock("./storage-actions", () => ({
+vi.mock("@/modules/storage/storage-actions", () => ({
   storageOptions: vi.fn(async () => ({ drive: true, managed: false, current: "google-drive" })),
   chooseStorage: vi.fn(),
 }));
@@ -73,7 +73,7 @@ it("shows managed workspace storage without accessing Drive routes", () => {
 
 it("keeps local storage selected until the owner confirms and never starts OAuth on cancel", async () => {
   const user = userEvent.setup();
-  const actions = await import("./storage-actions");
+  const actions = await import("@/modules/storage/storage-actions");
   vi.mocked(actions.storageOptions).mockResolvedValueOnce({
     current: "kavero-managed", managed: true, drive: true, driveError: false, local: true,
     localGeneration: false, folder: null, email: null, owner: "owner",
@@ -85,4 +85,18 @@ it("keeps local storage selected until the owner confirms and never starts OAuth
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(actions.chooseStorage).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("reconnects a missing folder and rejects a return path back into the connection result", async () => {
+  const user = userEvent.setup();
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+    ...connected, connection: { ...connected.connection, folderStatus: "missing" },
+  })).mockResolvedValueOnce(Response.json({}, { status: 401 }));
+  render(<StorageSettingsPanel next="/settings/storage/connection-result?status=error" />);
+  await user.click(await screen.findByRole("button", { name: "Reconnect storage" }));
+  expect(await screen.findByText("Reconnect Google Drive")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Continue with Google" }));
+  expect(fetch).toHaveBeenLastCalledWith("/api/google-drive/connect?next=%2Fsettings%2Fstorage",
+    expect.objectContaining({ method: "POST" }));
+  expect(assign).toHaveBeenCalledWith("/settings/storage/connection-result?status=sign-in&next=%2Fsettings%2Fstorage");
 });

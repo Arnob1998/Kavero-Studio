@@ -1,5 +1,5 @@
 import type { ModelCatalogEntry, ModelCapabilitySlot } from "./types";
-import { imageModelCapabilities } from "./image-capabilities";
+import { getImageModelCapabilities, imageModelCapabilities } from "./image-capabilities";
 
 export const DEFAULT_CHAT_ORCHESTRATION_MODEL_ALIAS = "kavero-chat-orchestration-default";
 export const DEFAULT_IMAGE_GENERATION_MODEL_ALIAS = "kavero-image-generation-default";
@@ -154,6 +154,13 @@ export type ModelAlias = (typeof modelCatalog)[number]["modelAlias"];
 
 export function getModelCatalogEntry(modelAlias: string): ModelCatalogEntry | null {
   return modelCatalog.find((entry) => entry.modelAlias === modelAlias) ?? null;
+}
+
+/** Static model facts for workflow preflight. These do not authorize execution. */
+export function getCatalogModelFacts(modelAlias: string) {
+  const model = getModelCatalogEntry(modelAlias);
+  if (!model) return null;
+  return { ...model, image: getImageModelCapabilities(modelAlias) };
 }
 
 export function getModelsForCapability(slot: ModelCapabilitySlot): readonly ModelCatalogEntry[] {

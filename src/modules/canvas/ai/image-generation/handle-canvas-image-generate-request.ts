@@ -1,3 +1,5 @@
+import { promptForCanvasGeneration } from "@/modules/model-providers/canvas-image-prompt";
+import { requireEvidence } from "@/modules/model-providers/server/operation-evidence";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import { getCanvasAdmin, getCanvasUser, jsonError, requireCanvasAccess } from "@/lib/canvas/api";
@@ -116,18 +118,7 @@ function collectText(parts: ReturnType<typeof getParts>) {
     .join("\n\n");
 }
 
-function promptForCanvasGeneration(prompt: string, transparent: boolean, backgroundPreference: "auto" | "white" | "black") {
-  if (!transparent) return prompt;
-  const background =
-    backgroundPreference === "black"
-      ? "pure black (#000000)"
-      : backgroundPreference === "white"
-        ? "pure white (#ffffff)"
-        : "whichever pure white (#ffffff) or pure black (#000000) background gives the strongest edge contrast";
-  return `${prompt}
 
-Create the requested object or illustration isolated on a perfectly flat ${background} background. The background must be a single solid color with no shadows, texture, gradients, reflections, or horizon line. Keep the subject fully inside the frame with clean edges so the background can be removed programmatically.`;
-}
 
 async function parseCanvasGenerateInput(request: Request): Promise<ParsedCanvasGenerateInput> {
   const body = await request.json().catch(() => null);
@@ -351,6 +342,10 @@ async function handleDirectGeminiCanvasGeneration(request: Request, userId: stri
     return jsonError("The selected image model requires the configured model gateway.", 503);
   }
   const ai = new GoogleGenAI({ apiKey });
+  const blocked = await requireEvidence({alias:selection.modelAlias, operation:"text-to-image",
+    settings:{...input, schema:input.transparentBackground ? `canvas-${input.backgroundPreference}` : "canvas"}},
+    "direct-gemini", {userId,apiKey});
+  if (blocked) return blocked;
   const warnings = createWarnings(input);
 
   async function generateOne(variant: number) {
@@ -450,6 +445,10 @@ async function handleGatewayCanvasGeneration({
     return createSafeRuntimeCredentialFailureResponse("Canvas image generation", prepared);
   }
   const { transformRequestBody, credentialSource } = prepared;
+  const blocked = await requireEvidence({alias:selection.modelAlias, operation:"text-to-image",
+    settings:{...input, schema:input.transparentBackground ? `canvas-${input.backgroundPreference}` : "canvas"}},
+    credentialSource, {userId,resolution:credentials});
+  if (blocked) return blocked;
   const warnings = createWarnings(input);
   const prompt = promptForCanvasGeneration(input.prompt, input.transparentBackground, input.backgroundPreference);
 

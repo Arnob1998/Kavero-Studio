@@ -1,6 +1,6 @@
 "use client";
 import { useModeField } from "./use-mode-field";
-import { StorageButton } from "@/app/settings/storage/storage-dialog";
+import { StorageButton } from "@/modules/storage/components/storage-dialog";
 import { useLibraryOwner } from "@/modules/shared/library-query-boundary";
 import { invalidateLibrary, isLibraryOwner } from "@/modules/shared/library-query-cache";
 import { GenerationSaveControls } from "./generation-save-controls";
@@ -8,6 +8,7 @@ import { GenerationQueue, useGenerationQueue } from "./generation-queue";
 import { useGenerationSubmissions } from "./use-generation-submissions";
 import { SubmissionRecoveryPanel } from "./submission-recovery-panel";
 import { useSaveRecovery } from "./use-save-recovery";
+import { draftKey, runOwner, visibleTo } from "../persistence/recovery";
 
 import Link from "next/link";
 import type { ChangeEvent, DragEvent } from "react";
@@ -694,8 +695,8 @@ function GateDialogModal({
           </p>
         </div>
         <div className="grid gap-3 border-t border-white/[0.08] bg-black/20 p-4 sm:grid-cols-2">
-          {dialog.cancelHref === "/settings/storage" ? (
-            <StorageButton onLeaveDraft={onCancel} next="/generate" reconnect={dialog.icon === "drive"} label={dialog.cancelLabel} />
+          {dialog.storageAction ? (
+            <StorageButton onLeaveDraft={onCancel} next="/generate" reconnect={dialog.storageAction === "reconnect"} label={dialog.cancelLabel} />
           ) : dialog.cancelHref ? (
             <ButtonLink variant="secondary" className="h-12 rounded-xl" href={dialog.cancelHref} onClick={onCancel}>
               {dialog.cancelLabel}
@@ -834,12 +835,12 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
   const submissions = useGenerationSubmissions(!localSource && !connectSource ? saveRecovery.owner : null, saveRecovery.isCurrentOwner, run => {
     setActiveRun(run);
     setGenerationHistory(current => [run, ...current.filter(item => item.id !== run.id)].slice(0, 10));
-  }, queueOwner ? queue : undefined);
+  }, queueOwner ? queue : undefined, { run: cloudRun, reconcile: saveRecovery.reconcile });
   const [localHistory, setLocalHistory] = useState<GenerationRun | null>(null);
   const localArchive = localSource && !localRuntime.retained && !localRuntime.pending &&
     localHistory?.ownerId === libraryOwner.ownerId ? localHistory : null;
   useEffect(() => { setLocalHistory(null); }, [localSource, libraryOwner.ownerId, localRuntime.retained]);
-  const activeRun = localSource ? localRun ?? localArchive : (cloudRun?.ownerId && cloudRun.ownerId !== saveRecovery.owner) || (cloudRun?.saveRecovery && cloudRun.saveRecovery.ownerId !== saveRecovery.owner) ? null : cloudRun;
+  const activeRun = localSource ? localRun ?? localArchive : cloudRun && visibleTo(cloudRun, saveRecovery.owner) ? cloudRun : null;
   const [cloudGenerating, setIsGenerating] = useState(false);
   const isGenerating = localSource ? localRuntime.pending : cloudGenerating;
   const [cloudGenerationError, setCloudGenerationError] = useState<string | null>(null);
@@ -932,19 +933,11 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
   const hasPromptRefinerPanel = (!localSource || Boolean(activePlan)) && promptRefiner.status !== "idle";
   const hasComposerTopPanel = hasReferencePanel || hasPromptRefinerPanel || (localSource && promptText.length > 1000);
   const browsingResults = Boolean(activeRun?.images.length && !localSource && !generationError && !isGenerating && !sequenceEnabled);
-  // The current batch already has its own retry notice. Keep the recovery
-  // record until storage confirms the save, and show partial runs as usual.
-  const fullyReturned = activeRun?.saveRecovery && activeRun.saveRecovery.ownerId === saveRecovery.owner &&
-    activeRun.images.length === Number(activeRun.settings.count) &&
-    activeRun.images.every(image => activeRun.saveRecovery?.outputs.some(output => output.outputId === image.id));
-  const recoveryRecords = fullyReturned
-    ? submissions.records.filter(record => record.clientRunId !== activeRun.id)
-    : submissions.records;
+
   const showComposer = !generationActive || (browsingResults && !inspecting);
   const historyOwner = connectSource ? null : localSource ? libraryOwner.ownerId ?? null : saveRecovery.owner;
   const history = useGenerationHistory(historyOwner,
-    localSource ? [] : generationHistory.filter(run => (!run.ownerId || run.ownerId === saveRecovery.owner) &&
-      (!run.saveRecovery || run.saveRecovery.ownerId === saveRecovery.owner)), activeRun,
+    localSource ? [] : generationHistory.filter(run => visibleTo(run, saveRecovery.owner)), activeRun,
     queue.jobs.find(job => job.state === "completed" || job.state === "partial")?.id);
   const visibleHistory = history.runs;
   const activeIterationRootId = visibleHistory.find(run => run.id === activeRun?.id)?.iterationRootId
@@ -2046,7 +2039,7 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
         images: payload.images ?? [],
         text: payload.text ?? "",
         warnings: payload.warnings ?? [],
-        saveRecovery: payload.saveRecovery,
+        submissionId: payload.submissionId, saveRecovery: payload.saveRecovery,
       };
 
       setActiveRun(nextRun);
@@ -2300,9 +2293,9 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
         if (!image || !generatedImageId || !payload?.persistence?.generationId) {
           if (image && payload) setActiveRun({
             sequenceFrame: true, ownerId: sequenceOwner ?? undefined,
-            id: payload.saveRecovery?.batchId ?? attemptId, prompt, model: payload.model ?? plan.imageModelAlias,
+            submissionId: payload.submissionId, id: draftKey({ ...payload, ownerId: sequenceOwner ?? undefined }, sequenceOwner) ?? attemptId, prompt, model: payload.model ?? plan.imageModelAlias,
             modelLabel: payload.modelLabel ?? activeModelOption.label, kind: "image", images: [image], text: payload.text ?? "",
-            referenceImages: [], createdAt: new Date().toISOString(), settings: { ...settings },
+            referenceImages: [], createdAt: new Date().toISOString(), settings: { ...settings, count: "1" },
             warnings: payload.warnings ?? [], saveRecovery: payload.saveRecovery,
           });
           throw new SequenceFrameError("The generated frame was retained. Save or download it from the results workspace; sequence execution has stopped.", false);
@@ -2334,7 +2327,7 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
           createdAt: new Date().toISOString(),
           settings: { ...settings },
           warnings: payload.warnings ?? [],
-          saveRecovery: payload.saveRecovery,
+          submissionId: payload.submissionId, saveRecovery: payload.saveRecovery,
         };
         setGenerationHistory((current) => [frameRun, ...current.filter((item) => item.id !== frameRun.id)].slice(0, 10));
         setSequenceExecution({
@@ -2609,7 +2602,7 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
         sourceGenerationId: sourceRun.id,
         sourceImageId: sourceImage.id,
         clientRunId: editRunId,
-      }, "edit", sourceRun.ownerId ?? sourceRun.saveRecovery?.ownerId ?? null);
+      }, "edit", runOwner(sourceRun) ?? null);
     if (!response.ok) {
       if (response.status === 409 && (payload.details as { code?: string } | undefined)?.code === "model-selection-stale") {
         await modelProvider.refresh();
@@ -2623,7 +2616,7 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
 
     const nextRun: GenerationRun = {
       id: editRunId,
-      ownerId: sourceRun.ownerId ?? sourceRun.saveRecovery?.ownerId,
+      ownerId: runOwner(sourceRun) ?? undefined,
       prompt: editPrompt,
       model: payload.model ?? runModel.modelAlias,
       modelLabel: payload.modelLabel ?? runModel.displayLabel,
@@ -2639,7 +2632,7 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
       createdAt: new Date().toISOString(),
       settings: { ...sourceRun.settings, count: "1", model: runModel.legacyModelId },
       warnings: payload.warnings ?? [],
-      saveRecovery: payload.saveRecovery,
+      submissionId: payload.submissionId, saveRecovery: payload.saveRecovery,
       parentRunId: sourceRun.id,
       sourceImageId: sourceImage.id,
       iterationRootId: sourceRun.iterationRootId ?? sourceRun.id,
@@ -2882,13 +2875,13 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
 
       <SiteNav activeLabel="Generate" ariaLabel="Generate navigation" />
       {!localSource && saveRecovery.drafts.length > 0 && <div className="relative z-20 mx-auto mt-20 max-w-xl px-4">
-        <label className="block text-xs text-white/60">Recover unsaved results
-          <select aria-label="Recover unsaved results" disabled={isGenerating} value={cloudRun?.saveRecovery?.batchId ?? ""} onChange={event => {
-            const draft = saveRecovery.drafts.find(item => item.saveRecovery?.batchId === event.target.value);
+        <label className="block text-caption-1-regular text-text-secondary">Recover unsaved results
+          <select aria-label="Recover unsaved results" disabled={isGenerating} value={saveRecovery.selectedKey} onChange={event => {
+            const draft = saveRecovery.restoreDraft(event.target.value);
             if (draft) { history.cancel(); setActiveRun(draft); setGenerationError(null); }
-          }} className="mt-1 w-full rounded-lg border border-white/10 bg-[#151515] px-3 py-2 text-white">
+          }} className="mt-1 w-full rounded-lg border border-border-button-default bg-background-primary-default px-3 py-2 text-body-regular text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
             <option value="">Choose retained results ({saveRecovery.drafts.length})</option>
-            {saveRecovery.drafts.map(draft => <option key={draft.saveRecovery!.batchId} value={draft.saveRecovery!.batchId}>{draft.prompt.slice(0, 72)}</option>)}
+            {saveRecovery.drafts.map(draft => <option key={draft.key} value={draft.key}>{draft.prompt.slice(0, 72)}</option>)}
           </select>
         </label>
       </div>}
@@ -3395,9 +3388,9 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
             setRequestedFocusedImageId(null);
             setGenerationHistory(rows => [run, ...rows.filter(row => row.id !== run.id)].slice(0, 10));
           }} />}
-        {!localSource && !connectSource && <SubmissionRecoveryPanel records={recoveryRecords.filter(record =>
-          !queue.jobs.some(job => job.client_key === record.clientRunId && !["interrupted", "failed", "partial"].includes(job.state)))} statuses={submissions.statuses} busy={submissions.busy} error={submissions.error}
-          onCheck={key => void submissions.check(key)} onRecover={key => { history.cancel(); void submissions.recover(key); }} />}
+        {!localSource && !connectSource && <SubmissionRecoveryPanel key={saveRecovery.owner} ownerId={saveRecovery.owner} records={submissions.records.filter(record =>
+          !queue.jobs.some(job => job.client_key === record.clientRunId && ["queued", "generating", "saving"].includes(job.state)))} statuses={submissions.statuses} busy={submissions.busy} error={submissions.error}
+          onCheck={submissions.check} inspect={submissions.inspect} onRecover={key => { history.cancel(); void submissions.recover(key); }} />}
         <AnimatePresence mode="wait">
           {generationActive ? (
             <motion.div

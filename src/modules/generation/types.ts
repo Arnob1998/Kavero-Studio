@@ -63,7 +63,9 @@ export interface GenerationRun {
   previewOnly?: boolean;
   referenceNames?: string[];
   sequenceFrame?: boolean;
+  restoredDraft?: boolean;
   ownerId?: string;
+  submissionId?: string;
   saveRecovery?: GenerationSaveRecovery;
   id: string;
   prompt: string;
@@ -82,6 +84,7 @@ export interface GenerationRun {
 }
 
 export interface GenerateApiResponse {
+  submissionId?: string;
   saveRecovery?: GenerationSaveRecovery;
   model: string;
   modelLabel: string;
@@ -204,6 +207,7 @@ export type GateDialog = {
   confirmLabel: string;
   cancelLabel?: string;
   cancelHref?: string;
+  storageAction?: import("@/modules/storage/connection").StorageAction;
   href?: string;
   variant?: "default" | "warning";
   icon?: "signin" | "model" | "drive" | "warning";

@@ -17,3 +17,19 @@ it("offers explicit saved-image recovery without suggesting recreation after del
   view.rerender(<SubmissionRecoveryPanel {...props} statuses={{ key: { ...status, outputs: [{ ...status.outputs[0]!, state: "saved" }] } }} />);
   fireEvent.click(screen.getByRole("button", { name: "Open saved images" })); expect(props.onRecover).toHaveBeenCalledWith("key");
 });
+
+it("counts only confirmed results and resurfaces changed outcomes after dismissal", async () => {
+  const status = { ownerId: "owner", clientRunId: "key", submissionId: "batch", expectedCount: 4,
+    variants: [{ variant: 1, state: "received", outputIds: ["a","b"] }, { variant: 2, state: "cancelled" }, { variant: 3, state: "unknown" }],
+    outputs: [{ imageId: "1", outputId: "a", variant: 1, state: "saved" }], run: null } as SubmissionStatus;
+  const props = { ownerId: "owner", records: [record], statuses: { key: status }, busy: null, error: null, onCheck: vi.fn(), onRecover: vi.fn() };
+  const view = render(<SubmissionRecoveryPanel {...props} />);
+  expect(screen.getByText(/1 saved.*1 cancelled.*3 unconfirmed/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss recovery notice" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Recovery history/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Check status" }));
+  expect(props.onCheck).toHaveBeenCalledWith("key");
+  view.rerender(<SubmissionRecoveryPanel {...props} statuses={{ key: { ...status, outputs: [{ ...status.outputs[0]!, state: "failed" }] } }} />);
+  expect(screen.getByText(/1 failed/)).toBeInTheDocument();
+  expect(screen.getByText("Check previous generation")).toBeInTheDocument();
+});

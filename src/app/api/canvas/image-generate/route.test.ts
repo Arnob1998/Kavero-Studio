@@ -1,3 +1,4 @@
+import * as evidence from "@/modules/model-providers/server/operation-evidence";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_IMAGE_GENERATION_MODEL_ALIAS } from "@/modules/model-providers";
 
@@ -34,7 +35,21 @@ import { POST } from "./route";
 
 type FetchMock = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+// Exercise the existing adapter cases with their prerequisite verification satisfied.
+beforeEach(() => {
+  const checked = vi.spyOn(evidence, "requireEvidence").mockReturnValue(null);
+  return () => checked.mockRestore();
+});
+
 describe("canvas image generation API", () => {
+  it("blocks unverified image operations before Canvas provider traffic", async () => {
+    vi.mocked(evidence.requireEvidence).mockRestore();
+    const response = await POST(request(validBody()));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({code:"verification-required"});
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+  });
+
   let consoleInfoSpy: ReturnType<typeof vi.spyOn>;
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 

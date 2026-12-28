@@ -56,6 +56,7 @@ describe("generate storage policy", () => {
       confirmLabel: "Generate anyway",
       cancelLabel: "Reconnect first",
       cancelHref: "/settings/storage",
+      storageAction: "reconnect",
       variant: "warning",
       icon: "drive",
     });

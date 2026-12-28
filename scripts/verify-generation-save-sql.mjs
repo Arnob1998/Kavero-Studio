@@ -57,6 +57,21 @@ try {
   const schema=readFileSync("supabase/schema.sql","utf8");
   function table(name){const marker="create table if not exists public."+name+" (";const start=schema.indexOf(marker);assert(start>=0);return schema.slice(start,schema.indexOf(";",start)+1);}
   sql(`create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key);insert into auth.users values('${owner}'),('${other}');`+table("generation_runs")+table("generated_images"));
+  const verification = readFileSync("supabase/migrations/202612270002_model_verifications.sql","utf8");
+  sql(verification); sql(verification);
+  for (const role of ["anon","authenticated"]) {
+    check(sql(`select has_table_privilege('${role}','public.model_verifications','select,insert,update,delete')`),"f");
+  }
+  const quote=randomUUID();
+  sql(`set role service_role;insert into public.model_verifications(owner_id,scope_hash,confirmation,expires_at,estimate_usd)
+       values ('${owner}','scope','${quote}',now()+interval '5 minutes',0.07);`);
+  const consume = (user,price) => sql(`set role service_role;update public.model_verifications set confirmation=null
+    where owner_id='${user}' and scope_hash='scope' and estimate_usd=${price}
+    and confirmation='${quote}' and expires_at>now() returning owner_id;`);
+  check(consume(other,0.07),"");
+  check(consume(owner,0.08),"");
+  check(consume(owner,0.07),owner);
+  check(consume(owner,0.07),"");
   const migration=readFileSync("supabase/migrations/202612130001_generation_save_contract.sql","utf8");
   sql(migration);sql(migration);sql(readFileSync("supabase/migrations/202612130002_generation_save_variants.sql","utf8"));check(sql("select count(*) from public.generation_save_batches"),"0");
   const multiOutput=fixture("kavero-managed",2);multiOutput.outputs[1].variant=1;

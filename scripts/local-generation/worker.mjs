@@ -1,3 +1,4 @@
+import { checkInstalledRenderer } from './capability.mjs';
 import { createServer } from 'node:http';
 import {validateSnapshotIntent} from '../../src/modules/model-providers/local/job-snapshot.ts';
 import { randomUUID } from 'node:crypto';
@@ -70,7 +71,9 @@ export async function startWorker(configPath) {
   mkdirSync(config.stateRoot,{recursive:true});
   const ledger=new Ledger(path.join(config.stateRoot,'ledger.sqlite')),epoch=randomUUID();
   let selected;
-  try{await verifyPackage(config.packageRoot,fingerprint);selected=await inspectHost(config.stateRoot,false,config.packageRoot);}catch(error){ledger.close();throw error;}
+  try{await verifyPackage(config.packageRoot,fingerprint);selected=await inspectHost(config.stateRoot,false,config.packageRoot);
+    await checkInstalledRenderer(ledger,config,fingerprint,selected);
+  }catch(error){ledger.close();throw error;}
   const checkDevice=hardware=>{if(JSON.stringify(hardware.identity)!==JSON.stringify(selected.identity))throw Error('device-identity-changed');return {...hardware,binding:selected.binding,backendIndex:selected.backendIndex};};
   let closing=false;
   const server=createServer(async(req,res)=>{
@@ -180,4 +183,3 @@ if(process.argv[1]&&path.resolve(process.argv[1])===script){
     for(const signal of ['SIGINT','SIGTERM'])process.on(signal,async()=>{try{await worker.close();process.exit(0);}catch{console.error('Worker retained: outstanding work requires reconciliation.');}});
   }else throw Error('Usage: node scripts/local-generation/worker.mjs serve <private-config.json>');
 }
-
