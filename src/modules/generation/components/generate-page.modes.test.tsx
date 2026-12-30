@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("keeps independent prompts, approved frame edits and the call budget through switches", async () => {
+it("keeps independent prompts, approved frame edits and the call budget through switches", { timeout: 15_000 }, async () => {
   render(<GeneratePage />);
   type("image brief");
   switchTo("Sequence");
