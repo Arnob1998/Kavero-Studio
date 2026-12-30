@@ -1,3 +1,4 @@
+import { finishPromptTemplateSave } from "@/modules/templates/prompt-template-save";
 import { NextResponse } from "next/server";
 import { parseLibraryPage, libraryPage, promptCursorFilter } from "@/lib/library-pagination";
 import { createClient } from "@/lib/supabase/server";
@@ -70,7 +71,7 @@ export async function POST(request: Request) {
       preparedReferences = prepared.preparedReferences;
     } catch (error) { return promptReferenceFailure(error); }
   }
-  const { data, error } = await supabase
+  const write = supabase
     .from("prompt_templates")
     .insert({
       user_id: user.id,
@@ -82,10 +83,5 @@ export async function POST(request: Request) {
     })
     .select(promptTemplateColumns)
     .single();
-
-  if (error) {
-    return NextResponse.json({ error: "Unable to save prompt template. Uploaded references are retained for retry.", preparedReferences }, { status: 500 });
-  }
-
-  return NextResponse.json({ promptTemplate: data });
+  return finishPromptTemplateSave(write, preparedReferences);
 }

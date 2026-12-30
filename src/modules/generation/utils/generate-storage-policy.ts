@@ -1,3 +1,4 @@
+import { storageConnectionAction } from "@/modules/storage/connection";
 import type {
   DrivePreflightResponse,
   GateDialog,
@@ -15,29 +16,32 @@ export async function ensureGenerateStorageReady({
   loadDrivePreflight,
   openGateDialog,
 }: EnsureGenerateStorageReadyInput) {
-  if (workspaceStatus?.deploymentProfile === "local-first") {
-    return ensureLocalFirstStorageReady({ workspaceStatus, openGateDialog });
+  if (workspaceStatus?.storage?.providerId === "kavero-managed" || (!workspaceStatus?.storage && workspaceStatus?.deploymentProfile === "local-first")) {
+    return ensureManagedStorageReady({ workspaceStatus, openGateDialog });
   }
 
-  return ensureCloudStorageReady({ loadDrivePreflight, openGateDialog });
+  return ensureDriveStorageReady({ loadDrivePreflight, openGateDialog });
 }
 
-async function ensureCloudStorageReady({
+async function ensureDriveStorageReady({
   loadDrivePreflight,
   openGateDialog,
 }: Pick<EnsureGenerateStorageReadyInput, "loadDrivePreflight" | "openGateDialog">) {
   try {
     const preflight = await loadDrivePreflight();
-    if (!preflight || preflight.canSave || !preflight.warning) return true;
+    if (!preflight || (!preflight.canSave && !preflight.warning)) throw Error("Storage check unavailable");
+    if (preflight.canSave) return true;
+    const storageAction = storageConnectionAction(preflight);
 
     return openGateDialog({
       title: "Drive save unavailable",
       description: `${preflight.warning} You can still generate, but download images you want to keep.`,
       confirmLabel: "Generate anyway",
-      cancelLabel: preflight.reconnectRequired ? "Reconnect first" : "Cancel",
-      href: preflight.reconnectRequired ? "/settings/storage" : undefined,
+      storageAction,
+      cancelLabel: storageAction === "reconnect" ? "Reconnect first" : storageAction === "connect" ? "Connect storage" : "Cancel",
+      cancelHref: storageAction ? "/settings/storage" : undefined,
       variant: "warning",
-      icon: preflight.reconnectRequired ? "drive" : "warning",
+      icon: storageAction === "reconnect" ? "drive" : "warning",
     });
   } catch {
     return openGateDialog({
@@ -52,7 +56,7 @@ async function ensureCloudStorageReady({
   }
 }
 
-async function ensureLocalFirstStorageReady({
+async function ensureManagedStorageReady({
   workspaceStatus,
   openGateDialog,
 }: Pick<EnsureGenerateStorageReadyInput, "workspaceStatus" | "openGateDialog">) {

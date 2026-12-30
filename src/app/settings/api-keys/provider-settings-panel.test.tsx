@@ -45,7 +45,7 @@ describe("ProviderSettingsPanel", () => {
     expect(screen.getAllByText("Setup required").length).toBeGreaterThan(0);
 
     expect(Array.from(chatSelect!.options, (option) => option.value)).toContain("kavero-chat-azure-openai");
-    expect(Array.from(chatSelect!.options, (option) => option.value)).toContain("kavero-chat-openai-gpt-5-6");
+    expect(Array.from(chatSelect!.options, (option) => option.value)).toContain("kavero-chat-openai-gpt-5-6-sol");
     expect(Array.from(imageSelect!.options, (option) => option.value)).not.toContain("kavero-chat-azure-openai");
     expect(Array.from(imageSelect!.options, (option) => option.value)).toContain("kavero-image-openai-gpt-image-2");
     expect(Array.from(imageSelect!.options, (option) => option.value)).toContain("kavero-image-azure-gpt-image-2");
@@ -219,18 +219,50 @@ describe("ProviderSettingsPanel", () => {
     expect(await screen.findAllByText(expected)).not.toHaveLength(0);
   });
 
+  it("keeps unsaved image choices across a refresh and retries only the changed slot", async () => {
+    const user = userEvent.setup();
+    const mock = vi.mocked(global.fetch);
+    render(<ProviderSettingsPanel />);
+    const [, image] = await screen.findAllByRole("combobox");
+    await user.selectOptions(image!, "kavero-image-openai-gpt-image-2");
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => expect(mock.mock.calls.filter(([path]) => path === "/api/model-providers")).toHaveLength(2));
+    expect(image).toHaveValue("kavero-image-openai-gpt-image-2");
+    mock.mockRejectedValueOnce(new Error("offline"));
+    const save = screen.getByRole("button", { name: "Save models" });
+    await user.click(save);
+    await screen.findByText("Could not save model settings.");
+    await user.click(save);
+    await screen.findByText("Model settings saved.");
+    expect(requestBodies("/api/model-providers")).toEqual([
+      { imageGenerationModelAlias: "kavero-image-openai-gpt-image-2" },
+      { imageGenerationModelAlias: "kavero-image-openai-gpt-image-2" },
+    ]);
+  });
+
+  it("allows retry after an offline connectivity check", async () => {
+    const user = userEvent.setup();
+    render(<ProviderSettingsPanel />);
+    await screen.findByText("Gateway configured. Check connectivity to verify access.");
+    const check = screen.getByRole("button", { name: "Check connectivity" });
+    vi.mocked(global.fetch).mockRejectedValueOnce(new Error("offline"));
+    await user.click(check);
+    await screen.findByText("Could not check the gateway. Try again.");
+    await user.click(check);
+    await screen.findByText("Gateway is reachable.");
+  });
+
   it("preserves model selection saves and gateway connectivity checks", async () => {
     const user = userEvent.setup();
     render(<ProviderSettingsPanel />);
     const selectors = await screen.findAllByRole("combobox");
-    await user.selectOptions(selectors[0]!, "kavero-chat-openai-gpt-5-6");
+    await user.selectOptions(selectors[0]!, "kavero-chat-openai-gpt-5-6-sol");
     await user.click(screen.getByRole("button", { name: "Save models" }));
     await screen.findByText("Model settings saved.");
     await user.click(screen.getByRole("button", { name: "Check connectivity" }));
 
     expect(requestBodies("/api/model-providers")).toContainEqual({
-      chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
-      imageGenerationModelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
+      chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
     });
     await waitFor(() => {
       expect(vi.mocked(global.fetch)).toHaveBeenCalledWith(
@@ -241,13 +273,13 @@ describe("ProviderSettingsPanel", () => {
   });
 
   it("locks unavailable models and unlocks them immediately after credentials are saved", async () => {
-    unavailableModelAliases.add("kavero-chat-openai-gpt-5-6");
+    unavailableModelAliases.add("kavero-chat-openai-gpt-5-6-sol");
     unavailableModelAliases.add("kavero-image-openai-gpt-image-2");
     const user = userEvent.setup();
     render(<ProviderSettingsPanel />);
 
     const selectors = await screen.findAllByRole("combobox");
-    expect(option(selectors[0] as HTMLSelectElement, "kavero-chat-openai-gpt-5-6")).toBeDisabled();
+    expect(option(selectors[0] as HTMLSelectElement, "kavero-chat-openai-gpt-5-6-sol")).toBeDisabled();
     expect(option(selectors[1] as HTMLSelectElement, "kavero-image-openai-gpt-image-2")).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "OpenAI provider settings" }));
@@ -257,7 +289,7 @@ describe("ProviderSettingsPanel", () => {
     await user.click(screen.getByRole("button", { name: "Save credentials" }));
 
     await waitFor(() => {
-      expect(option(selectors[0] as HTMLSelectElement, "kavero-chat-openai-gpt-5-6")).not.toBeDisabled();
+      expect(option(selectors[0] as HTMLSelectElement, "kavero-chat-openai-gpt-5-6-sol")).not.toBeDisabled();
       expect(option(selectors[1] as HTMLSelectElement, "kavero-image-openai-gpt-image-2")).not.toBeDisabled();
       expect(screen.getByRole("button", { name: "OpenAI provider settings" })).toHaveTextContent("Active");
     });
@@ -305,7 +337,7 @@ async function fetchMock(input: string | URL | Request, init?: RequestInit) {
   if (url === "/api/provider-keys" && init?.method === "POST") {
     const body = JSON.parse(String(init.body)) as { providerId: string };
     if (body.providerId === "openai") {
-      unavailableModelAliases.delete("kavero-chat-openai-gpt-5-6");
+      unavailableModelAliases.delete("kavero-chat-openai-gpt-5-6-sol");
       unavailableModelAliases.delete("kavero-image-openai-gpt-image-2");
     }
     return jsonResponse({
@@ -322,7 +354,7 @@ async function fetchMock(input: string | URL | Request, init?: RequestInit) {
   }
   if (url === "/api/model-providers" && init?.method === "PATCH") {
     const selected = JSON.parse(String(init.body));
-    return jsonResponse(modelSettings(selected));
+    return jsonResponse(modelSettings({ ...modelSettings().selected, ...selected }));
   }
   if (url === "/api/model-providers" && !init?.method) {
     return jsonResponse(modelSettings());
@@ -406,7 +438,7 @@ function field(id: string, label: string, required: boolean, secret: boolean) {
 const modelCatalog = [
   model("gemini", "Google Gemini", "google-gemini", DEFAULT_CHAT_ORCHESTRATION_MODEL_ALIAS, "Gemini 3.1 Pro Preview", "chatOrchestration"),
   model("gemini", "Google Gemini", "google-gemini", DEFAULT_IMAGE_GENERATION_MODEL_ALIAS, "Nano Banana 2", "imageGeneration"),
-  model("openai", "OpenAI", "openai", "kavero-chat-openai-gpt-5-6", "GPT-5.6", "chatOrchestration"),
+  model("openai", "OpenAI", "openai", "kavero-chat-openai-gpt-5-6-sol", "GPT-5.6", "chatOrchestration"),
   model("openai", "OpenAI", "openai", "kavero-image-openai-gpt-image-2", "GPT Image 2", "imageGeneration"),
   model("azure-openai", "Azure OpenAI", "azure-openai", "kavero-chat-azure-openai", "Azure OpenAI deployment", "chatOrchestration"),
   model("azure-openai", "Azure OpenAI", "azure-openai-image", "kavero-image-azure-gpt-image-2", "Azure GPT Image 2", "imageGeneration"),

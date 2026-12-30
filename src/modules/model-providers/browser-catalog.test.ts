@@ -36,7 +36,7 @@ describe("browser model catalog", () => {
   it("exposes bounded sequence-planner metadata and fails unverified models closed", () => {
     const catalog = getBrowserModelCatalog();
     const gemini = catalog.find((entry) => entry.modelAlias === DEFAULT_CHAT_ORCHESTRATION_MODEL_ALIAS);
-    const openai = catalog.find((entry) => entry.modelAlias === "kavero-chat-openai-gpt-5-6");
+    const openai = catalog.find((entry) => entry.modelAlias === "kavero-chat-openai-gpt-5-6-sol");
 
     expect(gemini?.capabilities.sequencePlanner).toMatchObject({
       eligible: true,

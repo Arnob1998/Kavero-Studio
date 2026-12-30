@@ -21,6 +21,7 @@ export interface PromptComposerAction {
 
 export interface PromptComposerClassNames {
   root?: string;
+  fields?: string;
   leadingSlot?: string;
   leadingButton?: string;
   textarea?: string;
@@ -44,6 +45,8 @@ interface PromptComposerProps extends Omit<ComponentPropsWithoutRef<"form">, "on
   leadingAction?: PromptComposerAction;
   actions?: PromptComposerAction[];
   attachmentsSlot?: ReactNode;
+  settingsSlot?: ReactNode;
+  controlsSlot?: ReactNode;
   submitLabel?: string;
   submitIcon?: ReactNode;
   mobileSubmitIcon?: ReactNode;
@@ -68,6 +71,8 @@ export function PromptComposer({
   leadingAction,
   actions = [],
   attachmentsSlot,
+  settingsSlot,
+  controlsSlot,
   submitLabel = "Submit",
   submitIcon,
   mobileSubmitIcon,
@@ -115,54 +120,58 @@ export function PromptComposer({
 
   return (
     <form {...formProps} className={classNames.root} onSubmit={handleSubmit}>
-      {leadingAction && (
-        <div className={classNames.leadingSlot}>
-          <button
-            className={classNames.leadingButton}
-            type={leadingAction.type ?? "button"}
-            aria-label={leadingAction.label}
-            onClick={leadingAction.onClick}
-          >
-            {leadingAction.icon}
+      {settingsSlot}
+      <div className={classNames.fields ?? "contents"}>
+        {leadingAction && (
+          <div className={classNames.leadingSlot}>
+            <button
+              className={classNames.leadingButton}
+              type={leadingAction.type ?? "button"}
+              aria-label={leadingAction.label}
+              onClick={leadingAction.onClick}
+            >
+              {leadingAction.icon}
+            </button>
+          </div>
+        )}
+
+        <textarea
+          {...textareaProps}
+          ref={textareaRef}
+          className={joinClasses(classNames.textarea, textareaProps?.className)}
+          aria-label={ariaLabel}
+          placeholder={placeholder}
+          rows={textareaProps?.rows ?? 1}
+          style={{
+            ...textareaProps?.style,
+            maxHeight: typeof maxHeight === "number" ? `${maxHeight}px` : maxHeight,
+          }}
+          value={value}
+          onChange={(event) => onValueChange(event.target.value)}
+          onKeyDown={handleKeyDown}
+        />
+
+        {attachmentsSlot && <div className={classNames.attachmentsSlot}>{attachmentsSlot}</div>}
+
+        <div className={classNames.actionsSlot}>
+          {controlsSlot}
+          {actions.map((action) => (
+            <button
+              key={action.label}
+              className={joinClasses(classNames.actionButton, action.className)}
+              type={action.type ?? "button"}
+              aria-label={action.label}
+              onClick={action.onClick}
+            >
+              {action.icon}
+            </button>
+          ))}
+          <button className={classNames.submitButton} type="submit" aria-label={submitLabel} disabled={isLoading || submitDisabled}>
+            {submitIcon && <span className={classNames.desktopSubmitIcon}>{submitIcon}</span>}
+            <span className={classNames.submitLabel}>{submitLabel}</span>
+            {mobileSubmitIcon && <span className={classNames.mobileSubmitIcon}>{mobileSubmitIcon}</span>}
           </button>
         </div>
-      )}
-
-      <textarea
-        {...textareaProps}
-        ref={textareaRef}
-        className={joinClasses(classNames.textarea, textareaProps?.className)}
-        aria-label={ariaLabel}
-        placeholder={placeholder}
-        rows={textareaProps?.rows ?? 1}
-        style={{
-          ...textareaProps?.style,
-          maxHeight: typeof maxHeight === "number" ? `${maxHeight}px` : maxHeight,
-        }}
-        value={value}
-        onChange={(event) => onValueChange(event.target.value)}
-        onKeyDown={handleKeyDown}
-      />
-
-      {attachmentsSlot && <div className={classNames.attachmentsSlot}>{attachmentsSlot}</div>}
-
-      <div className={classNames.actionsSlot}>
-        {actions.map((action) => (
-          <button
-            key={action.label}
-            className={joinClasses(classNames.actionButton, action.className)}
-            type={action.type ?? "button"}
-            aria-label={action.label}
-            onClick={action.onClick}
-          >
-            {action.icon}
-          </button>
-        ))}
-        <button className={classNames.submitButton} type="submit" aria-label={submitLabel} disabled={isLoading || submitDisabled}>
-          {submitIcon && <span className={classNames.desktopSubmitIcon}>{submitIcon}</span>}
-          <span className={classNames.submitLabel}>{submitLabel}</span>
-          {mobileSubmitIcon && <span className={classNames.mobileSubmitIcon}>{mobileSubmitIcon}</span>}
-        </button>
       </div>
     </form>
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import { RegistrationPanel } from "../registration-panel";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Box, Cloud, ExternalLink, HardDrive, Loader2, Monitor, X, Search, Plus, Link2 } from "lucide-react";
 import { z } from "zod";
@@ -63,6 +64,7 @@ export function ModelHub({ localEnabled, ownerId, cloudPanel, initialSource, con
         <div className={styles.actions}><button className={styles.button} onClick={() => setTab("cloud")}>Open cloud providers <ArrowRight size={14} /></button></div>
       </div>}
     </section>
+    {ownerId && <RegistrationPanel key={ownerId} ownerId={ownerId} />}
   </div>;
 }
 

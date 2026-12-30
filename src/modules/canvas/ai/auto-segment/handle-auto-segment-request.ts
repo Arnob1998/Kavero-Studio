@@ -1,3 +1,4 @@
+import { requireEvidence, standardRender } from "@/modules/model-providers/server/operation-evidence";
 import { fetchGoogleDrive, googleDriveResponseError, googleDriveFailure, isGoogleDriveReconnectError as needsDriveReconnect } from "@/lib/google-drive-errors";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { z } from "zod";
@@ -38,9 +39,10 @@ import {
   resolveImageGenerationRuntimeCredentials,
 } from "@/modules/model-providers/server";
 import { createGeminiGenerateContentConfig } from "@/modules/model-providers/image-adapters";
-import { DEFAULT_IMAGE_MODEL_LEGACY_ID, getImageModelCapabilities, validateLegacyImageRequest, type SelectableLegacyImageModelId } from "@/modules/model-providers/image-capabilities";
+import { DEFAULT_CHAT_ORCHESTRATION_MODEL_ALIAS } from "@/modules/model-providers/catalog";
+import { getImageModelCapabilitiesByLegacyModel, DEFAULT_IMAGE_MODEL_LEGACY_ID, getDirectGeminiImageModel, getImageModelCapabilities, validateLegacyImageRequest, type SelectableLegacyImageModelId } from "@/modules/model-providers/image-capabilities";
 
-const categoryKeys = ["background", "people", "products", "objects", "text_graphics", "other"] as const;
+import {categoryKeys, segmentPlanSchema} from "@/modules/model-providers/segment-plan";
 type CategoryKey = (typeof categoryKeys)[number];
 type SegmentPlan = z.infer<typeof segmentPlanSchema>;
 type PlannedSegment = SegmentPlan["segments"][number];
@@ -98,33 +100,7 @@ const autoSegmentRequestSchema = autoSegmentRequestStructure
   })
   .transform((input) => input as AutoSegmentRequestInput);
 
-const segmentPlanSchema = z.object({
-  segments: z
-    .array(
-      z.object({
-        id: z.string().trim().min(1).max(80),
-        label: z.string().trim().min(1).max(80),
-        category: z.enum(categoryKeys),
-        elementType: z.string().trim().min(1).max(80).optional(),
-        location: z.string().trim().min(1).max(120),
-        visualIdentity: z.string().trim().min(1).max(220),
-        nearbyAnchors: z.array(z.string().trim().min(1).max(120)).max(6).optional(),
-        bounds: z
-          .object({
-            x: z.coerce.number().min(0).max(1),
-            y: z.coerce.number().min(0).max(1),
-            width: z.coerce.number().min(0).max(1),
-            height: z.coerce.number().min(0).max(1),
-          })
-          .optional(),
-        description: z.string().trim().min(1).max(500),
-        exclude: z.array(z.string().trim().min(1).max(160)).max(8).optional(),
-        isolationPrompt: z.string().trim().min(1).max(900),
-        confidence: z.coerce.number().min(0).max(1).optional(),
-      }),
-    )
-    .max(18),
-});
+
 
 function normalizeSegmentIdentity(value: string) {
   return value
@@ -299,6 +275,10 @@ export async function handleAutoSegmentRequest(request: Request): Promise<Respon
     return createSafeRuntimeCredentialFailureResponse("Auto Segment", preparedImageRequest);
   }
 
+  const blocked = await requireEvidence({alias:selectionResult.selection.modelAlias,operation:"text-to-image",
+    settings:{...standardRender,referenceImages:[{mimeType:asset.content_type}],schema:"auto-segment"}},
+    preparedImageRequest.credentialSource,{userId:user.id,resolution:imageCredentials});
+  if (blocked) return blocked;
   const planPayload = await getGatewaySegmentPlanPayload({
     config: gatewayConfig,
     userId: user.id,
@@ -356,6 +336,15 @@ async function handleDirectGeminiAutoSegment({
   }
   if (!apiKey) return jsonError("Add your Gemini API key in Settings before using Auto Segment.", 403);
 
+  const imageAlias = getImageModelCapabilitiesByLegacyModel(input.model)?.modelAlias;
+  if (!imageAlias) return jsonError("Unknown image model.",400);
+  const blocked = await requireEvidence({alias:imageAlias,operation:"text-to-image",
+    settings:{...standardRender,imageSize:input.imageSize,referenceImages:[{mimeType:asset.content_type}],schema:"auto-segment"}},
+    "direct-gemini",{userId,apiKey});
+  if (blocked) return blocked;
+  const plannerBlocked = await requireEvidence({alias:DEFAULT_CHAT_ORCHESTRATION_MODEL_ALIAS,
+    operation:"plan",references:1,types:[asset.content_type],segment:true},"direct-gemini",{userId,apiKey});
+  if (plannerBlocked) return plannerBlocked;
   const sourceRead = await readSourceImageBytes({ userId, storageRef });
   if ("response" in sourceRead) return sourceRead.response;
 
@@ -453,7 +442,7 @@ async function isolateSegmentWithDirectGemini({
   });
   try {
     const isolateResponse = await ai.models.generateContent({
-      model: input.model,
+      model: getDirectGeminiImageModel(input.model),
       contents: [
         {
           role: "user",
@@ -637,6 +626,9 @@ async function getGatewaySegmentPlanPayload({
       response: createSafeRuntimeCredentialFailureResponse("Auto Segment", prepared),
     };
   }
+  const blocked = await requireEvidence({alias:resolved.selection.modelAlias,operation:"plan",references:1,
+    types:[mimeType],segment:true},prepared.credentialSource,{userId,resolution:credentials});
+  if (blocked) return {response:blocked};
   const monitoringSelection = {
     ...resolved.selection,
     model: prepared.monitoringModel ?? resolved.selection.model,

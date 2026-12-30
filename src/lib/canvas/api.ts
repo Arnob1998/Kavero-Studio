@@ -1,6 +1,8 @@
+import { galleryImagePath } from "@/lib/canvas/gallery-link";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getDeploymentProfile, isLocalFirstDeploymentProfile } from "@/lib/deployment-profile";
+import { ownerStorageProvider } from "@/modules/storage/preference";
+import { getDeploymentProfile } from "@/lib/deployment-profile";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { CANVAS_JSON_MAX_BYTES, CANVAS_CAPACITY_MESSAGE } from "./limits";
@@ -14,7 +16,7 @@ const embeddedAssetPattern = /data:(?:image|video|audio|application)\/[^;,]+;bas
 const canvasAssetUrlPattern = /^\/api\/canvas\/assets\/[a-zA-Z0-9_-]+$/;
 
 function isCanvasAssetUrl(value: string) {
-  if (canvasAssetUrlPattern.test(value)) return true;
+  if (galleryImagePath.test(value) || canvasAssetUrlPattern.test(value)) return true;
   try {
     const parsed = new URL(value);
     return canvasAssetUrlPattern.test(parsed.pathname);
@@ -48,7 +50,7 @@ export const canvasJsonSchema = z
     message: CANVAS_CAPACITY_MESSAGE,
   })
   .refine((value) => !embeddedAssetPattern.test(value), {
-    message: "Canvas assets must be uploaded to Google Drive, not embedded in canvas JSON.",
+    message: "Canvas assets must use stored image URLs.",
   })
   .refine((value) => {
     try {
@@ -56,7 +58,7 @@ export const canvasJsonSchema = z
     } catch {
       return false;
     }
-  }, { message: "Canvas image sources must use Kavero Google Drive asset URLs." });
+  }, { message: "Use a Kavero asset or a saved Gallery image." });
 
 export const designPayloadSchema = z.object({
   touch: z.boolean().optional(),
@@ -124,13 +126,13 @@ export async function getCanvasAccess(userId: string) {
     .maybeSingle();
   const driveConnected = driveConnection?.status === "active";
   const driveReconnectRequired = driveConnection?.status === "reconnect_required";
-  const isLocalFirst = isLocalFirstDeploymentProfile(deploymentProfile);
+  const managed = await ownerStorageProvider(userId, admin) === "kavero-managed";
 
   return {
     deploymentProfile,
     driveConnected,
     driveReconnectRequired,
-    allowed: isLocalFirst || driveConnected,
+    allowed: managed || driveConnected,
   };
 }
 

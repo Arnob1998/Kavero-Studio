@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { Images } from "lucide-react";
+import { RiImageLine } from "@remixicon/react";
 import { describe, expect, it, vi } from "vitest";
 import { ModelQuickPicker } from "./model-quick-picker";
 
@@ -11,7 +11,7 @@ const options = [
 describe("ModelQuickPicker", () => {
   it('shows cloud and local choices together, with visible capability limits and disabled reasons', async () => {
     const select = vi.fn();
-    render(<ModelQuickPicker label="Image model" icon={Images} value="cloud:one" options={[
+    render(<ModelQuickPicker label="Image model" icon={RiImageLine} value="cloud:one" options={[
       {value: 'cloud:one', label: 'Cloud image', location: 'Cloud', description: 'Text to image · Reference editing'},
       {value: 'local:qwen', label: 'Qwen Image', location: 'This computer', description: 'Text to image only', disabledReason: 'Remove reference images before selecting.'},
     ]} emptyLabel="Choose image model" onSelect={select}/>);
@@ -26,7 +26,7 @@ describe("ModelQuickPicker", () => {
     render(
       <ModelQuickPicker
         label="Image model"
-        icon={Images}
+        icon={RiImageLine}
         value="image-one"
         options={options}
         emptyLabel="No active models"
@@ -46,7 +46,7 @@ describe("ModelQuickPicker", () => {
     render(
       <ModelQuickPicker
         label="Prompt model"
-        icon={Images}
+        icon={RiImageLine}
         value="image-one"
         options={options}
         emptyLabel="No active models"
@@ -60,11 +60,20 @@ describe("ModelQuickPicker", () => {
     expect(onSelect).toHaveBeenCalledWith("image-two");
   });
 
+  it("keeps the catalog version and provider logo in the selected pill", () => {
+    render(<ModelQuickPicker label="Prompt assistant" icon={RiImageLine} value="chat"
+      options={[{ value: "chat", label: "Gemini 3.1 Pro Preview", logo: "/models/gemini.svg" }]}
+      emptyLabel="Optional" onSelect={vi.fn()} />);
+    const pill = screen.getByRole("button", { name: "Prompt assistant: Gemini 3.1 Pro Preview" });
+    expect(pill).toHaveTextContent("Gemini 3.1 Pro Preview");
+    expect(pill.querySelector("img")).toHaveAttribute("src", "/models/gemini.svg");
+  });
+
   it("is disabled when no active models exist", () => {
     render(
       <ModelQuickPicker
         label="Image model"
-        icon={Images}
+        icon={RiImageLine}
         value=""
         options={[]}
         emptyLabel="No active models"

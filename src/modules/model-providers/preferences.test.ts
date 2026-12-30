@@ -36,7 +36,7 @@ describe("model provider preferences", () => {
         theme: "dark",
         modelProviders: {
           collapsed: true,
-          chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+          chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
         },
       },
       {
@@ -47,14 +47,14 @@ describe("model provider preferences", () => {
     expect(result).toMatchObject({
       ok: true,
       selection: {
-        chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+        chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
         imageGenerationModelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
       },
       preferences: {
         theme: "dark",
         modelProviders: {
           collapsed: true,
-          chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+          chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
           imageGenerationModelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
         },
       },
@@ -63,7 +63,7 @@ describe("model provider preferences", () => {
 
   it.each([
     "kavero-chat-orchestration-default",
-    "kavero-chat-openai-gpt-5-6",
+    "kavero-chat-openai-gpt-5-6-sol",
     "kavero-chat-azure-openai",
   ])("changes the image slot to GPT Image 2 without rewriting the %s orchestration slot", (chatAlias) => {
     const result = mergeModelProviderPreferences(
@@ -97,7 +97,7 @@ describe("model provider preferences", () => {
 
   it.each([
     "kavero-chat-orchestration-default",
-    "kavero-chat-openai-gpt-5-6",
+    "kavero-chat-openai-gpt-5-6-sol",
     "kavero-chat-azure-openai",
   ])("selects Azure image generation without rewriting the %s orchestration slot", (chatAlias) => {
     const result = mergeModelProviderPreferences(
@@ -116,12 +116,12 @@ describe("model provider preferences", () => {
   it("changes orchestration while preserving Azure image generation", () => {
     const result = mergeModelProviderPreferences(
       { modelProviders: { imageGenerationModelAlias: AZURE_OPENAI_GPT_IMAGE_2_MODEL_ALIAS } },
-      { chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6" },
+      { chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol" },
     );
     expect(result).toMatchObject({
       ok: true,
       selection: {
-        chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+        chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
         imageGenerationModelAlias: AZURE_OPENAI_GPT_IMAGE_2_MODEL_ALIAS,
       },
     });
@@ -145,4 +145,13 @@ describe("model provider preferences", () => {
       code: "wrong-slot",
     });
   });
+});
+
+it.each(["kavero-chat-groq-example", "kavero-chat-openai-gpt-5-6"])("preserves unavailable %s without falling back or blocking image changes", (alias) => {
+  const saved = { modelProviders: { chatOrchestrationModelAlias: alias } };
+  expect(getResolvedModelProviderPreferences(saved).chatOrchestrationModelAlias).toBe(alias);
+  expect(mergeModelProviderPreferences(saved, { imageGenerationModelAlias: "kavero-image-openai-gpt-image-2-6-flare" }))
+    .toMatchObject({ ok: true, selection: { chatOrchestrationModelAlias: alias } });
+  expect(mergeModelProviderPreferences(saved, { chatOrchestrationModelAlias: alias })).toMatchObject({ ok: false });
+  expect(mergeModelProviderPreferences(saved, { chatOrchestrationModelAlias: "kavero-chat-groq-gpt-oss-20b" })).toMatchObject({ ok: true });
 });

@@ -1,3 +1,4 @@
+import { ownerStorageProvider } from "@/modules/storage/preference";
 import { maxPromptReferenceImageBytes } from "./prompt-template-limits";
 import { readBoundedStorageData } from "@/modules/storage/bounded-read";
 import type { createAdminClient } from "@/lib/supabase/admin";
@@ -11,7 +12,7 @@ export async function planPromptReferenceUpload(
 ) {
   const extension = mimeType.split("/")[1];
   const name = `prompt-reference-${id}.${extension}`;
-  const provider = process.env.KAVERO_STORAGE_PROVIDER?.trim() || "google-drive";
+  const provider = await ownerStorageProvider(ownerId, admin);
   if (provider === "google-drive") return prepareDrivePromptReference(ownerId, name, mimeType);
   if (provider !== "kavero-managed") throw new Error("The configured prompt reference storage provider is unsupported.");
   const managed = resolveRuntimeManagedStorageBackend({ admin });

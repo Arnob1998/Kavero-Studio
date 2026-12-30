@@ -1,9 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CheckCircle2, ChevronDown, Eye, EyeOff, KeyRound, LockKeyhole, Save, XCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { CheckCircle2, ChevronDown, KeyRound, LockKeyhole, XCircle } from "lucide-react";
+import { Button } from "@/components/base/buttons/button";
+import { Input } from "@/components/base/input/input";
+import { RiCheckboxCircleLine, RiEyeLine, RiEyeOffLine, RiSaveLine } from "@remixicon/react";
+import { cx } from "@/utils/cx";
 
 type CredentialFieldId = "apiKey" | "apiBase" | "apiVersion" | "deploymentName" | "baseModel";
 
@@ -187,9 +189,9 @@ export function ProviderKeyManager({
   }
 
   return (
-    <section className="min-w-0 rounded-xl border border-white/[0.08] bg-background/50 p-4">
-      <div className="mb-4 flex items-center gap-2 text-[14px] font-semibold text-white">
-        <span className="grid h-8 w-8 place-items-center rounded-lg bg-white/[0.07] text-white/58">
+    <section className="min-w-0 rounded-3xl border border-border-button-default bg-background-primary-default p-5">
+      <div className="mb-4 flex items-center gap-2 text-headline-medium text-text-primary">
+        <span className="grid h-8 w-8 place-items-center rounded-lg bg-background-secondary-default text-text-secondary">
           <KeyRound size={16} />
         </span>
         Provider keys
@@ -203,20 +205,20 @@ export function ProviderKeyManager({
           const canSubmit = hasRequiredFields(provider);
 
           return (
-            <div key={provider.id} className="min-w-0 rounded-lg border border-white/[0.08] bg-white/[0.025]">
+            <div key={provider.id} className="min-w-0 rounded-lg border border-border-button-default bg-background-secondary-default">
               <button
                 type="button"
-                className="flex min-h-12 w-full items-center gap-3 px-3 text-left"
+                className="flex min-h-14 w-full items-center gap-3 rounded-xl px-3 text-start outline-none hover:bg-background-secondary-hover focus-visible:ring-2 focus-visible:ring-border-focus-ring"
                 aria-expanded={expanded}
                 aria-label={`${provider.label} provider settings`}
                 onClick={() => setExpandedProviderId(expanded ? null : provider.id)}
               >
-                <span className="grid h-8 w-8 place-items-center rounded-md bg-white">
+                <span className="grid h-8 w-8 place-items-center rounded-md bg-background-secondary-default">
                   <img src={provider.logoPath} alt="" className="h-6 w-6 object-contain" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-semibold text-white/82">{provider.label}</span>
-                  <span className="block truncate text-[11px] font-medium text-white/40">
+                  <span className="block truncate text-body-2-medium text-text-primary">{provider.label}</span>
+                  <span className="block truncate text-caption-1-regular text-text-secondary">
                     {savedKey?.status === "active"
                       ? `Saved ${savedKey.key_hint ?? "Configured"}`
                       : savedKey?.status === "disabled"
@@ -225,21 +227,21 @@ export function ProviderKeyManager({
                   </span>
                 </span>
                 <span
-                  className={cn(
-                    "rounded-md border px-2 py-1 text-[10px] font-semibold uppercase tracking-wide",
+                  className={cx(
+                    "rounded-full border px-2 py-1 text-caption-1-medium",
                     providerStates[provider.id] === "Active" || providerStates[provider.id] === "Managed by admin"
-                      ? "border-accent/30 bg-accent/10 text-blue-100"
-                      : "border-white/[0.1] bg-white/[0.04] text-white/46",
+                      ? "border-accent-500/30 bg-accent-500/10 text-text-primary"
+                      : "border-border-button-default bg-background-secondary-default text-text-secondary",
                   )}
                 >
                   {providerStates[provider.id] ?? "Setup required"}
                 </span>
-                <ChevronDown size={16} className={cn("text-white/36 transition", expanded && "rotate-180")} />
+                <ChevronDown size={16} className={cx("text-text-secondary transition", expanded && "rotate-180")} />
               </button>
 
               {expanded ? (
-                <div className="grid min-w-0 gap-3 border-t border-white/[0.07] p-3">
-                  <p className="m-0 text-[11px] font-medium text-white/38">
+                <div className="grid min-w-0 gap-3 border-t border-border-button-default p-3">
+                  <p className="m-0 text-caption-1-regular text-text-secondary">
                     {provider.checkMode === "live" ? "Credentials are checked with the provider before saving." : "Credentials are validated locally before saving."}
                   </p>
                   {provider.credentialFields.map((field) => {
@@ -247,13 +249,13 @@ export function ProviderKeyManager({
                     const showSecret = Boolean(visibleSecrets[visibilityKey]);
                     return (
                       <label key={field.id} className="grid min-w-0 gap-1.5">
-                        <span className="text-[11px] font-semibold uppercase tracking-[0.07em] text-white/42">
+                        <span className="text-caption-1-semibold text-text-secondary">
                           {field.label}{field.required ? " *" : " (optional)"}
                         </span>
                         <span className="relative">
                           {field.inputType === "select" ? (
                             <select
-                              className="h-10 min-w-0 w-full rounded-lg border border-white/[0.08] bg-black/40 px-3 text-[13px] font-medium text-white outline-none focus:border-accent/70"
+                              className="h-10 min-w-0 w-full rounded-lg border border-border-button-default bg-background-secondary-default px-3 text-body-2-medium text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
                               aria-label={`${provider.label} ${field.label}`}
                               value={forms[provider.id]?.[field.id] ?? ""}
                               disabled={loading || saveState === "saving"}
@@ -265,8 +267,9 @@ export function ProviderKeyManager({
                               ))}
                             </select>
                           ) : (
-                          <input
-                            className="h-10 min-w-0 w-full rounded-lg border border-white/[0.08] bg-black/20 px-3 pr-10 text-[13px] font-medium text-white outline-none placeholder:text-white/25 focus:border-accent/70"
+                          <Input
+                            inputDir="ltr"
+                            fieldClassName="pe-10"
                             aria-label={`${provider.label} ${field.label}`}
                             type={field.secret && !showSecret ? "password" : field.inputType === "password" ? "text" : field.inputType}
                             autoComplete="off"
@@ -282,20 +285,18 @@ export function ProviderKeyManager({
                                     ? "Enter deployment name"
                                     : "Enter API version"
                             }
-                            disabled={loading || saveState === "saving"}
-                            onChange={(event) => updateField(provider.id, field.id, event.target.value)}
+                            isDisabled={loading || saveState === "saving"}
+                            onChange={(value) => updateField(provider.id, field.id, value)}
                           />
                           )}
-                          {field.secret ? (
-                            <button
-                              type="button"
-                              className="absolute right-1 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-md text-white/40 hover:bg-white/[0.08] hover:text-white"
+                          {field.secret && (
+                            <Button
+                              variant="ghost" size="small" iconOnly leadingIcon={showSecret ? RiEyeOffLine : RiEyeLine}
+                              className="absolute end-1 top-1/2 -translate-y-1/2"
                               aria-label={showSecret ? `Hide ${provider.label} ${field.label}` : `Show ${provider.label} ${field.label}`}
                               onClick={() => setVisibleSecrets((current) => ({ ...current, [visibilityKey]: !current[visibilityKey] }))}
-                            >
-                              {showSecret ? <EyeOff size={15} /> : <Eye size={15} />}
-                            </button>
-                          ) : null}
+                            />
+                          )}
                         </span>
                       </label>
                     );
@@ -310,19 +311,17 @@ export function ProviderKeyManager({
 
                   <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
                     <Button
-                      className="h-9 rounded-lg border border-white/[0.12] bg-white/[0.06] px-3 text-white hover:bg-white/[0.1]"
+                      variant="secondary" size="small" leadingIcon={RiCheckboxCircleLine}
                       disabled={loading || !canSubmit || checkState === "checking" || saveState === "saving"}
                       onClick={() => void checkProvider(provider)}
                     >
-                      <CheckCircle2 size={14} />
                       {checkState === "checking" ? "Checking" : provider.checkMode === "live" ? "Check key" : "Validate"}
                     </Button>
                     <Button
-                      className="h-9 rounded-lg bg-accent px-3 text-white hover:bg-accent-hover"
+                      size="small" leadingIcon={RiSaveLine}
                       disabled={loading || !["live-passed", "validated"].includes(checkState) || saveState === "saving"}
                       onClick={() => void saveProvider(provider)}
                     >
-                      <Save size={14} />
                       {saveState === "saving" ? "Saving" : savedKey ? "Replace credentials" : "Save credentials"}
                     </Button>
                   </div>
@@ -369,13 +368,13 @@ function ProviderActionStatus({
   const passed = saveState === "saved" || checkState === "live-passed" || checkState === "validated";
 
   return (
-    <div className={cn(
-      "flex min-h-10 items-center gap-2 rounded-lg border px-3 text-[12px] font-medium",
+    <div className={cx(
+      "flex min-h-10 items-center gap-2 rounded-lg border px-3 text-caption-1-medium",
       failed
-        ? "border-red-400/30 bg-red-500/10 text-red-100"
+        ? "border-border-error-default bg-background-secondary-default text-text-error-primary"
         : passed
-          ? "border-accent/40 bg-accent/10 text-blue-100"
-          : "border-white/[0.08] bg-white/[0.03] text-white/44",
+          ? "border-accent-500/30 bg-accent-500/10 text-text-primary"
+          : "border-border-button-default bg-background-secondary-default text-text-secondary",
     )}>
       {failed ? <XCircle size={14} /> : passed ? <CheckCircle2 size={14} /> : <LockKeyhole size={14} />}
       <span>{message}</span>

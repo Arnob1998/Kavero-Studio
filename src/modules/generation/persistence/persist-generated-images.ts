@@ -1,3 +1,4 @@
+import { workspaceStorageProvider } from "@/lib/deployment-profile";
 import type { ManagedStorageEnv } from "@/modules/storage/managed/config";
 import type { ManagedStorageBackend } from "@/modules/storage/managed/kavero-managed-storage";
 import type { GenerationSaveRecovery } from "./save-contract";
@@ -19,6 +20,7 @@ export type PersistGeneratedReferenceImage = {
 
 export type PersistGeneratedImagesInput = {
   userId: string;
+  destination?: import("./save-contract").SaveDestination | null;
   saveIdentity?: { batchId: string; imageIds: Record<string, string> };
   prompt: string;
   model: string;
@@ -56,7 +58,7 @@ export type PersistGeneratedImagesDependencies = {
 export function getGeneratedImageStorageProviderFromEnv(
   env: GeneratedImageStorageEnv = process.env as GeneratedImageStorageEnv,
 ): GeneratedImageStorageProviderSelection {
-  const rawProviderId = env?.KAVERO_STORAGE_PROVIDER?.trim();
+  const rawProviderId = workspaceStorageProvider(env);
   if (!rawProviderId || rawProviderId === "google-drive") {
     return { providerId: "google-drive" };
   }

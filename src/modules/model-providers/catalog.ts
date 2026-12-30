@@ -1,22 +1,21 @@
 import type { ModelCatalogEntry, ModelCapabilitySlot } from "./types";
-import {
-  AZURE_OPENAI_GPT_IMAGE_2_MODEL_ALIAS,
-  GEMINI_2_5_FLASH_IMAGE_MODEL_ALIAS,
-  GEMINI_PRO_IMAGE_MODEL_ALIAS,
-  OPENAI_GPT_IMAGE_2_MODEL_ALIAS,
-} from "./image-capabilities";
+import { getImageModelCapabilities, imageModelCapabilities } from "./image-capabilities";
 
 export const DEFAULT_CHAT_ORCHESTRATION_MODEL_ALIAS = "kavero-chat-orchestration-default";
 export const DEFAULT_IMAGE_GENERATION_MODEL_ALIAS = "kavero-image-generation-default";
 export const AZURE_OPENAI_CHAT_MODEL_ALIAS = "kavero-chat-azure-openai";
 export const OPENAI_GPT_5_6_MODEL_ALIASES = {
-  alias: "kavero-chat-openai-gpt-5-6",
   sol: "kavero-chat-openai-gpt-5-6-sol",
   terra: "kavero-chat-openai-gpt-5-6-terra",
   luna: "kavero-chat-openai-gpt-5-6-luna",
 } as const;
 
-const NO_SEQUENCE_PLANNER = {
+// The Azure planner contract is covered only for the Sol deployment profile.
+export function supportsAzureSequencePlanner(baseModel: string | null | undefined) {
+  return baseModel === "gpt-5.6-sol";
+}
+
+export const NO_SEQUENCE_PLANNER = {
   eligible: false,
   eligibility: "not-verified",
   supportsSchemaConstrainedOutput: false,
@@ -59,56 +58,26 @@ export const modelCatalog = [
       sequencePlanner: VERIFIED_MULTIMODAL_SEQUENCE_PLANNER,
     },
   },
-  {
-    provider: "gemini",
-    model: "gemini/gemini-3.1-flash-image-preview",
-    modelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
-    displayLabel: "Nano Banana 2",
+  ...imageModelCapabilities.map((image) => ({
+    provider: image.provider,
+    model: image.provider === "gemini" ? `gemini/${image.model}` : image.model,
+    modelAlias: image.modelAlias,
+    displayLabel: image.displayLabel,
     capabilities: {
       slots: ["imageGeneration"],
       supportsTools: false,
       supportsStructuredJson: false,
-      supportsMultimodalImageInput: true,
+      supportsMultimodalImageInput: image.supportsReferenceEditing,
       supportsImageOutput: true,
-      supportsStreaming: false,
+      supportsStreaming: image.streaming,
       requirements: ["provider-key"],
       sequencePlanner: NO_SEQUENCE_PLANNER,
     },
-  },
-  {
-    provider: "gemini",
-    model: "gemini/gemini-3-pro-image-preview",
-    modelAlias: GEMINI_PRO_IMAGE_MODEL_ALIAS,
-    displayLabel: "Nano Banana Pro",
-    capabilities: {
-      slots: ["imageGeneration"],
-      supportsTools: false,
-      supportsStructuredJson: false,
-      supportsMultimodalImageInput: true,
-      supportsImageOutput: true,
-      supportsStreaming: false,
-      requirements: ["provider-key"],
-      sequencePlanner: NO_SEQUENCE_PLANNER,
-    },
-  },
-  {
-    provider: "gemini",
-    model: "gemini/gemini-2.5-flash-image",
-    modelAlias: GEMINI_2_5_FLASH_IMAGE_MODEL_ALIAS,
-    displayLabel: "Nano Banana",
-    capabilities: {
-      slots: ["imageGeneration"],
-      supportsTools: false,
-      supportsStructuredJson: false,
-      supportsMultimodalImageInput: true,
-      supportsImageOutput: true,
-      supportsStreaming: false,
-      requirements: ["provider-key"],
-      sequencePlanner: NO_SEQUENCE_PLANNER,
-    },
-  },
+  } as const)),
   ...([
-    ["gpt-5.6", OPENAI_GPT_5_6_MODEL_ALIASES.alias, "GPT-5.6"],
+    ["gpt-6.3-astra", "kavero-chat-openai-gpt-6-3-astra", "GPT-6.3 Astra"],
+    ["gpt-6.2-sol", "kavero-chat-openai-gpt-6-2-sol", "GPT-6.2 Sol"],
+    ["gpt-6-luna", "kavero-chat-openai-gpt-6-luna", "GPT-6 Luna"],
     ["gpt-5.6-sol", OPENAI_GPT_5_6_MODEL_ALIASES.sol, "GPT-5.6 Sol"],
     ["gpt-5.6-terra", OPENAI_GPT_5_6_MODEL_ALIASES.terra, "GPT-5.6 Terra"],
     ["gpt-5.6-luna", OPENAI_GPT_5_6_MODEL_ALIASES.luna, "GPT-5.6 Luna"],
@@ -130,47 +99,15 @@ export const modelCatalog = [
   })),
   {
     provider: "groq",
-    model: "groq/llama-3.1-8b-instant",
-    modelAlias: "kavero-chat-groq-example",
-    displayLabel: "Groq Llama 3.1 8B Instant",
+    model: "groq/openai/gpt-oss-20b",
+    modelAlias: "kavero-chat-groq-gpt-oss-20b",
+    displayLabel: "Groq GPT-OSS 20B",
     capabilities: {
       slots: ["chatOrchestration"],
       supportsTools: true,
       supportsStructuredJson: true,
       supportsMultimodalImageInput: false,
       supportsImageOutput: false,
-      supportsStreaming: true,
-      requirements: ["provider-key"],
-      sequencePlanner: NO_SEQUENCE_PLANNER,
-    },
-  },
-  {
-    provider: "openai",
-    model: "gpt-image-2",
-    modelAlias: OPENAI_GPT_IMAGE_2_MODEL_ALIAS,
-    displayLabel: "GPT Image 2",
-    capabilities: {
-      slots: ["imageGeneration"],
-      supportsTools: false,
-      supportsStructuredJson: false,
-      supportsMultimodalImageInput: false,
-      supportsImageOutput: true,
-      supportsStreaming: true,
-      requirements: ["provider-key"],
-      sequencePlanner: NO_SEQUENCE_PLANNER,
-    },
-  },
-  {
-    provider: "azure-openai",
-    model: "gpt-image-2",
-    modelAlias: AZURE_OPENAI_GPT_IMAGE_2_MODEL_ALIAS,
-    displayLabel: "Azure GPT Image 2",
-    capabilities: {
-      slots: ["imageGeneration"],
-      supportsTools: false,
-      supportsStructuredJson: false,
-      supportsMultimodalImageInput: false,
-      supportsImageOutput: true,
       supportsStreaming: true,
       requirements: ["provider-key"],
       sequencePlanner: NO_SEQUENCE_PLANNER,
@@ -192,11 +129,14 @@ export const modelCatalog = [
       sequencePlanner: VERIFIED_MULTIMODAL_SEQUENCE_PLANNER,
     },
   },
-  {
+  ...([
+    ["ollama_chat/llama3.1", "kavero-chat-ollama-example", "Ollama Llama 3.1"],
+    ["ollama_chat/qwen3:8b", "kavero-chat-ollama-qwen3-8b", "Ollama Qwen3 8B"],
+  ] as const).map(([model, modelAlias, displayLabel]) => ({
     provider: "ollama",
-    model: "ollama_chat/llama3.1",
-    modelAlias: "kavero-chat-ollama-example",
-    displayLabel: "Ollama Llama 3.1",
+    model,
+    modelAlias,
+    displayLabel,
     capabilities: {
       slots: ["chatOrchestration"],
       supportsTools: false,
@@ -207,13 +147,20 @@ export const modelCatalog = [
       requirements: ["local-runtime"],
       sequencePlanner: NO_SEQUENCE_PLANNER,
     },
-  },
+  } as const)),
 ] as const satisfies readonly ModelCatalogEntry[];
 
 export type ModelAlias = (typeof modelCatalog)[number]["modelAlias"];
 
 export function getModelCatalogEntry(modelAlias: string): ModelCatalogEntry | null {
   return modelCatalog.find((entry) => entry.modelAlias === modelAlias) ?? null;
+}
+
+/** Static model facts for workflow preflight. These do not authorize execution. */
+export function getCatalogModelFacts(modelAlias: string) {
+  const model = getModelCatalogEntry(modelAlias);
+  if (!model) return null;
+  return { ...model, image: getImageModelCapabilities(modelAlias) };
 }
 
 export function getModelsForCapability(slot: ModelCapabilitySlot): readonly ModelCatalogEntry[] {

@@ -1,3 +1,4 @@
+import * as evidence from "@/modules/model-providers/server/operation-evidence";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredObjectRef } from "@/modules/storage/storage-provider";
 import {
@@ -106,7 +107,21 @@ function request(body: Record<string, unknown>) {
   });
 }
 
+// Exercise the existing adapter cases with their prerequisite verification satisfied.
+beforeEach(() => {
+  const checked = vi.spyOn(evidence, "requireEvidence").mockReturnValue(null);
+  return () => checked.mockRestore();
+});
+
 describe("canvas auto segment API", () => {
+  it("blocks unverified image operations before Canvas provider traffic", async () => {
+    vi.mocked(evidence.requireEvidence).mockRestore();
+    const response = await POST(request({assetId:"asset-1"}));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({code:"verification-required"});
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+  });
+
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
   let consoleInfoSpy: ReturnType<typeof vi.spyOn>;
 
@@ -246,7 +261,7 @@ describe("canvas auto segment API", () => {
       asset({ storage_ref: googleDriveRef() }),
       {
         modelProviders: {
-          chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+          chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
           imageGenerationModelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
         },
       },
@@ -265,7 +280,7 @@ describe("canvas auto segment API", () => {
 
     expect(response.status).toBe(200);
     expect(planningBody).toMatchObject({
-      model: "kavero-chat-openai-gpt-5-6",
+      model: "kavero-chat-openai-gpt-5-6-sol",
       response_format: { type: "json_object" },
       api_key: "sk-user-openai-1234567890",
     });
@@ -495,7 +510,7 @@ describe("canvas auto segment API", () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({
-      error: "Azure GPT Image 2 is not compatible with Auto Segment.",
+      error: "Azure OpenAI image deployment is not compatible with Auto Segment.",
     });
     expect(fetch).not.toHaveBeenCalled();
     expect(mocks.getUserProviderCredentials).not.toHaveBeenCalled();

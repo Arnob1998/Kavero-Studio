@@ -29,17 +29,25 @@ describe("image model configuration contract", () => {
   it("projects GPT Image 2 as a text-to-image-only standalone and canvas model", () => {
     expect(getSelectableImageModelCapabilities().map((model) => model.legacyModelId)).toEqual([
       "gemini-3.1-flash-image-preview",
+      "gemini-nano-banana-3",
+      "gemini-nano-banana-2.1",
       "gemini-3-pro-image-preview",
       "gemini-2.5-flash-image",
+      "gpt-image-2.6-flare",
+      "gpt-image-2.6-sunburst",
       "gpt-image-2",
       "azure-gpt-image-2",
     ]);
     expect(getBrowserImageModels("standalone-generate").map((model) => model.displayLabel)).toEqual([
       "Nano Banana 2",
+      "Nano Banana 3",
+      "Nano Banana 2.1",
       "Nano Banana Pro",
       "Nano Banana",
+      "GPT Image 2.6 Flare",
+      "GPT Image 2.6 Sunburst",
       "GPT Image 2",
-      "Azure GPT Image 2",
+      "Azure OpenAI image deployment",
     ]);
     const gpt = browserImageModels.find((model) => model.legacyModelId === "gpt-image-2");
     expect(gpt).toMatchObject({
@@ -221,4 +229,9 @@ describe("image model configuration contract", () => {
     const serialized = JSON.stringify(browserImageModels);
     expect(serialized).not.toMatch(/runtime|adapter|normalizer|api[_-]?key|secret|credential/i);
   });
+});
+
+it.each(["gemini-nano-banana-3", "gemini-nano-banana-2.1"])("uses medium thinking for balanced %s", (model) => {
+  expect(createGeminiGenerateContentConfig({ model, aspectRatio: "auto", imageSize: "1K", thinking: "balanced" }))
+    .toMatchObject({ thinkingConfig: { thinkingLevel: "MEDIUM" } });
 });

@@ -1,5 +1,8 @@
+import { bindManagedSaveLocation } from "@/modules/storage/managed/restore-location";
+import { ownerStorageProvider } from "@/modules/storage/preference";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { workspaceStorageProvider } from "@/lib/deployment-profile";
 import { createHash } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
 import { getGoogleDriveAccessTokenForUser, getGoogleDriveConnection, uploadGoogleDriveFile } from "@/lib/google-drive";
 import { getGoogleDriveAccountId, reserveGoogleDriveFileId } from "@/lib/google-drive-account";
 import { fetchGoogleDrive, googleDriveResponseError } from "@/lib/google-drive-errors";
@@ -8,12 +11,26 @@ import type { ManagedStorageBackend } from "@/modules/storage/managed/kavero-man
 import { StorageError, type StoredObjectRef } from "@/modules/storage/storage-provider";
 import type { SaveBatch, SaveDestination, SaveMapping, SaveOutput } from "./save-contract";
 
+// Only persist the destination identity. Tokens and backend clients stay in this request.
+export async function snapshotSaveDestination(owner: string): Promise<SaveDestination | null> {
+  try {
+    const admin = createAdminClient();
+    const provider = await ownerStorageProvider(owner, admin);
+    const storage = await resolveSaveStorage(owner, admin, undefined,
+      { env: { ...process.env, KAVERO_STORAGE_PROVIDER: provider } });
+    return storage.destination;
+  } catch {
+    // The user may have explicitly chosen Generate anyway.
+    return null;
+  }
+}
+
 export const bytesSHA = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
-export type SaveStorage = { destination: SaveDestination; backend?: ManagedStorageBackend; token?: string };
+export type SaveStorage = { destination: SaveDestination; backend?: ManagedStorageBackend; token?: string; assertLocation?: () => Promise<void> };
 export async function resolveSaveStorage(owner: string, admin: unknown, pinned?: SaveDestination,
   options: { env?: Record<string, string | undefined>; managedBackend?: ManagedStorageBackend } = {}): Promise<SaveStorage> {
   const env = options.env ?? process.env;
-  const provider = pinned?.providerId ?? (env.KAVERO_STORAGE_PROVIDER?.trim() || "google-drive");
+  const provider = pinned?.providerId ?? workspaceStorageProvider(env);
   if (provider === "google-drive") {
     const connection = await getGoogleDriveConnection(owner);
     const token = await getGoogleDriveAccessTokenForUser(owner);
@@ -29,20 +46,10 @@ export async function resolveSaveStorage(owner: string, admin: unknown, pinned?:
   const backend = resolved.backend;
   await backend.ensureReady({ userId: owner, purpose: "generated-image" });
   await backend.ensureReady({ userId: owner, purpose: "generated-metadata" });
-  let location: string;
-  if (backend.id === "local-filesystem") {
-    const root = await realpath(/* turbopackIgnore: true */ env.KAVERO_LOCAL_STORAGE_ROOT || "");
-    const info = await stat(/* turbopackIgnore: true */ root);
-    if (!env.KAVERO_LOCAL_STORAGE_ROOT || !info.isDirectory()) throw new Error("The original storage directory is unavailable.");
-    location = bytesSHA(`${root}|${info.dev}|${info.ino}`);
-  } else {
-    const url = env.SUPABASE_INTERNAL_URL || env.NEXT_PUBLIC_SUPABASE_URL;
-    if (!url) throw new Error("Managed storage is not configured.");
-    location = bytesSHA(url.replace(/\/$/, ""));
-  }
+  const { location, assertLocation } = await bindManagedSaveLocation(backend.id, env);
   const destination: SaveDestination = { providerId: "kavero-managed", backendId: backend.id as "local-filesystem" | "supabase-storage", location };
   if (pinned?.providerId === "kavero-managed" && (pinned.backendId !== destination.backendId || pinned.location !== location)) throw new Error("Restore the original storage location to retry this save.");
-  return { destination, backend };
+  return { destination, backend, assertLocation };
 }
 
 export async function createSaveMapping(batch: SaveBatch, output: SaveOutput, storage: SaveStorage): Promise<SaveMapping> {
@@ -80,6 +87,7 @@ export async function readSaveObject(storage: SaveStorage, owner: string, ref: S
     return true;
   }
   try {
+    await storage.assertLocation?.();
     const result = await storage.backend!.readObject({ userId: owner, ref });
     const reader = new Response(result.data as BodyInit).body!.getReader();
     const hash = createHash("sha256"); let count = 0;
@@ -95,6 +103,7 @@ export async function readSaveObject(storage: SaveStorage, owner: string, ref: S
 export async function ensureSaveObject(storage: SaveStorage, owner: string, ref: StoredObjectRef, bytes: Buffer, mimeType: string, active: () => void) {
   const sha = bytesSHA(bytes);
   active(); if (await readSaveObject(storage, owner, ref, sha, bytes.length, mimeType)) { active(); return; }
+  await storage.assertLocation?.();
   active(); let failure: unknown;
   try {
     if (storage.token) {

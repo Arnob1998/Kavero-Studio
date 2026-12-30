@@ -3,24 +3,20 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
-  KeyRound,
   LockKeyhole,
-  RefreshCw,
-  Save,
   Server,
   ShieldCheck,
   XCircle,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { useModelProviderSettings, type BrowserAvailableModelCatalogEntry } from "@/modules/model-providers/browser-settings";
+import { Button } from "@/components/base/buttons/button";
+import { RiRefreshLine, RiSaveLine } from "@remixicon/react";
+import { cx } from "@/utils/cx";
+import { useModelProviderSettings, type BrowserAvailableModelCatalogEntry, type BrowserModelProviderSettings } from "@/modules/model-providers/browser-settings";
 import {
   ProviderKeyManager,
   type BrowserProviderKeyCatalogEntry,
   type ProviderKeyMetadata,
 } from "./provider-key-manager";
-
-type CapabilitySlot = "chatOrchestration" | "imageGeneration";
 
 type BrowserModelCatalogEntry = BrowserAvailableModelCatalogEntry;
 
@@ -38,15 +34,19 @@ type ConnectivityResult = GatewayStatus & {
 
 type StatusTone = "idle" | "checking" | "passed" | "failed";
 
-export function ProviderSettingsPanel() {
+export function ProviderSettingsPanel({ renderConnection }: {
+  renderConnection?: (settings: BrowserModelProviderSettings) => React.ReactNode;
+} = {}) {
   const modelSettings = useModelProviderSettings();
   const settings = modelSettings.settings;
   const [providerCatalog, setProviderCatalog] = useState<BrowserProviderKeyCatalogEntry[]>([]);
   const [savedProviderKeys, setSavedProviderKeys] = useState<ProviderKeyMetadata[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [chatAlias, setChatAlias] = useState("");
-  const [imageAlias, setImageAlias] = useState("");
+  const [chatDraft, setChatDraft] = useState<string>();
+  const [imageDraft, setImageDraft] = useState<string>();
+  const chatAlias = chatDraft ?? settings?.selected.chatOrchestrationModelAlias ?? "";
+  const imageAlias = imageDraft ?? settings?.selected.imageGenerationModelAlias ?? "";
   const [modelSaveStatus, setModelSaveStatus] = useState<"idle" | "saving" | "saved" | "failed">("idle");
   const [connectivity, setConnectivity] = useState<ConnectivityResult | null>(null);
   const [connectivityStatus, setConnectivityStatus] = useState<"idle" | "checking" | "checked" | "failed">("idle");
@@ -105,43 +105,39 @@ export function ProviderSettingsPanel() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!settings) return;
-    setChatAlias(settings.selected.chatOrchestrationModelAlias);
-    setImageAlias(settings.selected.imageGenerationModelAlias);
-  }, [settings]);
-
   async function saveModelSettings() {
-    if (!chatAlias || !imageAlias) return;
-
+    if (!settings || !chatAlias || !imageAlias || modelSaveStatus === "saving") return;
     setModelSaveStatus("saving");
-
-    const result = await modelSettings.saveSelection({
-      chatOrchestrationModelAlias: chatAlias,
-      imageGenerationModelAlias: imageAlias,
-    });
-    if (!result.ok) {
+    try {
+      const result = await modelSettings.saveSelection({
+        ...(chatAlias !== settings.selected.chatOrchestrationModelAlias && { chatOrchestrationModelAlias: chatAlias }),
+        ...(imageAlias !== settings.selected.imageGenerationModelAlias && { imageGenerationModelAlias: imageAlias }),
+      });
+      if (!result.ok) {
+        setModelSaveStatus("failed");
+        return;
+      }
+      setChatDraft(undefined);
+      setImageDraft(undefined);
+      setModelSaveStatus("saved");
+    } catch {
       setModelSaveStatus("failed");
-      return;
     }
-    setChatAlias(result.settings.selected.chatOrchestrationModelAlias);
-    setImageAlias(result.settings.selected.imageGenerationModelAlias);
-    setModelSaveStatus("saved");
   }
 
   async function checkGatewayConnectivity() {
     setConnectivityStatus("checking");
-
-    const response = await fetch("/api/model-providers/connectivity", { method: "POST" });
-    const payload = (await response.json().catch(() => null)) as ConnectivityResult | null;
-
-    if (!payload) {
+    setConnectivity(null);
+    try {
+      const response = await fetch("/api/model-providers/connectivity", { method: "POST" });
+      if (!response.ok) throw new Error();
+      const payload: ConnectivityResult = await response.json();
+      if (payload.status !== "configured" && payload.status !== "disabled") throw new Error();
+      setConnectivity(payload);
+      setConnectivityStatus("checked");
+    } catch {
       setConnectivityStatus("failed");
-      return;
     }
-
-    setConnectivity(payload);
-    setConnectivityStatus(response.ok && payload.status !== "error" ? "checked" : "failed");
   }
 
   const gateway = connectivity ?? settings?.gateway ?? null;
@@ -151,29 +147,22 @@ export function ProviderSettingsPanel() {
       imageAlias !== settings.selected.imageGenerationModelAlias);
 
   return (
-    <section
-      className="grid gap-5 rounded-2xl border border-white/[0.1] bg-surface/85 p-5 shadow-[inset_0_1px_0_rgb(255_255_255_/_0.055)] backdrop-blur-xl sm:p-6"
-      aria-busy={isLoading || modelSettings.loading}
-    >
-      <div className="flex flex-col gap-3 border-b border-white/[0.08] pb-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/10 bg-white/5 text-text-secondary"><KeyRound size={18}/></span>
-          <div className="min-w-0">
-            <h2 className="m-0 truncate text-[18px] font-semibold text-white">Providers and models</h2>
-            <p className="m-0 mt-0.5 text-[12px] font-medium text-white/42">
-              Connect your providers and choose the models you use.
-            </p>
-          </div>
+    <section className="grid min-w-0 gap-5" aria-busy={isLoading || modelSettings.loading}>
+      {settings && renderConnection?.(settings)}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="grid gap-1">
+          <h2 className="text-title-3-semibold text-text-primary">API providers</h2>
+          <p className="text-body-2-regular text-text-secondary">Connect credentials and choose your default models.</p>
         </div>
         <GatewayBadge gateway={gateway} loading={isLoading || modelSettings.loading} />
       </div>
 
-      {loadFailed ? (
+      {loadFailed || modelSettings.error ? (
         <StatusLine status="failed" message="Settings could not be loaded. Refresh and try again." />
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="grid gap-4">
+      <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
+        <div className="grid min-w-0 gap-4">
           <ProviderKeyManager
             providers={providerCatalog}
             savedKeys={savedProviderKeys}
@@ -191,15 +180,18 @@ export function ProviderSettingsPanel() {
           <PanelBlock icon={Server} title="Gateway status">
             <div className="grid gap-3">
               <StatusLine
-                status={gateway?.status === "configured" ? "passed" : gateway?.status === "error" ? "failed" : "idle"}
-                message={gatewayMessage(gateway)}
+                status={connectivityStatus === "checking" ? "checking"
+                  : connectivityStatus === "failed" || gateway?.status === "error" ? "failed"
+                  : connectivity?.status === "configured" ? "passed" : "idle"}
+                message={connectivityStatus === "failed" ? "Could not check the gateway. Try again."
+                  : connectivityStatus === "checking" ? "Checking gateway connectivity…"
+                  : connectivity?.status === "configured" ? "Gateway is reachable." : gatewayMessage(gateway)}
               />
               <Button
-                className="h-10 rounded-lg border border-white/[0.12] bg-white/[0.06] px-4 text-white hover:bg-white/[0.1]"
+                variant="secondary" leadingIcon={RiRefreshLine}
                 disabled={isLoading || connectivityStatus === "checking"}
                 onClick={() => void checkGatewayConnectivity()}
               >
-                <RefreshCw size={15} className={cn(connectivityStatus === "checking" && "animate-spin")} />
                 {connectivityStatus === "checking" ? "Checking" : "Check connectivity"}
               </Button>
             </div>
@@ -212,9 +204,9 @@ export function ProviderSettingsPanel() {
               label="Orchestration/chat model"
               value={chatAlias}
               models={chatModels}
-              disabled={isLoading || modelSettings.loading || !settings}
+              disabled={isLoading || modelSettings.loading || !settings || modelSaveStatus === "saving"}
               onChange={(value) => {
-                setChatAlias(value);
+                setChatDraft(value === settings?.selected.chatOrchestrationModelAlias ? undefined : value);
                 setModelSaveStatus("idle");
               }}
             />
@@ -227,9 +219,9 @@ export function ProviderSettingsPanel() {
               label="Image-generation model"
               value={imageAlias}
               models={imageModels}
-              disabled={isLoading || modelSettings.loading || !settings}
+              disabled={isLoading || modelSettings.loading || !settings || modelSaveStatus === "saving"}
               onChange={(value) => {
-                setImageAlias(value);
+                setImageDraft(value === settings?.selected.imageGenerationModelAlias ? undefined : value);
                 setModelSaveStatus("idle");
               }}
             />
@@ -240,14 +232,13 @@ export function ProviderSettingsPanel() {
             />
 
             <div className="grid gap-2">
-              <div className="flex flex-col gap-2 border-t border-white/[0.08] pt-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-2 border-t border-border-button-default pt-3 sm:flex-row sm:items-center sm:justify-between">
                 <StatusText status={modelSaveStatus} hasChanges={Boolean(hasModelChanges)} />
                 <Button
-                  className="h-10 rounded-lg bg-accent px-4 text-white hover:bg-accent-hover"
+                  leadingIcon={RiSaveLine}
                   disabled={isLoading || !settings || !hasModelChanges || modelSaveStatus === "saving"}
                   onClick={() => void saveModelSettings()}
                 >
-                  <Save size={15} />
                   {modelSaveStatus === "saving" ? "Saving" : "Save models"}
                 </Button>
               </div>
@@ -264,14 +255,14 @@ function PanelBlock({
   title,
   children,
 }: {
-  icon: typeof KeyRound;
+  icon: typeof Server;
   title: string;
   children: React.ReactNode;
 }) {
   return (
-    <section className="min-w-0 rounded-xl border border-white/[0.08] bg-background/50 p-4">
-      <div className="mb-4 flex items-center gap-2 text-[14px] font-semibold text-white">
-        <span className="grid h-8 w-8 place-items-center rounded-lg bg-white/[0.07] text-white/58">
+    <section className="min-w-0 rounded-3xl border border-border-button-default bg-background-primary-default p-5">
+      <div className="mb-4 flex items-center gap-2 text-headline-medium text-text-primary">
+        <span className="grid h-8 w-8 place-items-center rounded-lg bg-background-secondary-default text-text-secondary">
           <Icon size={16} />
         </span>
         {title}
@@ -297,28 +288,17 @@ function ModelSelector({
   const selected = models.find((model) => model.modelAlias === value);
 
   return (
-    <label className="grid gap-2">
-      <span className="text-[12px] font-semibold uppercase tracking-[0.08em] text-white/38">{label}</span>
-      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_190px] sm:items-center">
-        <div className="flex min-h-11 items-center gap-3 rounded-lg border border-white/[0.08] bg-black/20 px-3">
-          {selected ? (
-            <img src={selected.providerLogoPath} alt="" className="h-6 w-6 rounded-md bg-white object-contain p-1" />
-          ) : null}
-          <span className="min-w-0">
-            <span className="block truncate text-[14px] font-medium text-white">
-              {selected?.displayLabel ?? "Select a model"}
-            </span>
-            <span className="block truncate text-[11px] font-medium text-white/36">
-              {selected?.providerLabel ?? "No model selected"}
-            </span>
-          </span>
-        </div>
+    <label className="grid min-w-0 gap-2">
+      <span className="text-body-medium text-text-primary">{label}</span>
+      <div className="flex min-w-0 items-center gap-2 rounded-xl border border-border-button-default bg-background-secondary-default px-3 focus-within:ring-2 focus-within:ring-border-focus-ring">
+        {selected && <img src={selected.providerLogoPath} alt="" className="size-6 shrink-0 rounded-md object-contain" />}
         <select
-          className="h-11 rounded-lg border border-white/[0.08] bg-black/40 px-3 text-[13px] font-medium text-white outline-none transition focus:border-accent/70"
+          className="h-12 w-full min-w-0 truncate bg-background-secondary-default text-body-2-medium text-text-primary outline-none"
           value={value}
           disabled={disabled}
           onChange={(event) => onChange(event.target.value)}
         >
+          {!selected && <option value={value} disabled>Choose a replacement model</option>}
           {models.map((model) => (
             <option key={model.modelAlias} value={model.modelAlias} disabled={!model.availability.active}>
               {model.providerLabel} - {model.displayLabel}{model.availability.active ? "" : " (Setup required)"}
@@ -327,7 +307,7 @@ function ModelSelector({
         </select>
       </div>
       {selected && !selected.availability.active ? (
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-100/70">
+        <span className="inline-flex items-center gap-1.5 text-caption-1-regular text-text-secondary">
           <LockKeyhole size={12} /> {selected.availability.message ?? "Set up this provider before selecting the model."}
         </span>
       ) : null}
@@ -368,11 +348,11 @@ function ModelCredentialAdvisory({
           : "This model uses gateway environment configuration because it has no Settings provider-key mapping.";
 
   return (
-    <div className="-mt-2 rounded-lg border border-white/[0.07] bg-white/[0.025] px-3 py-2 text-[11px] font-medium text-white/44">
-      <span className={model.availability.active ? "text-emerald-200/72" : "text-amber-100/70"}>
+    <div className="-mt-2 rounded-lg border border-border-button-default bg-background-secondary-default px-3 py-2 text-caption-1-regular text-text-secondary">
+      <span className={model.availability.active ? "text-accent-500" : "text-text-secondary"}>
         {model.availability.active ? "Ready to use." : "Unavailable."}
       </span>{" "}
-      <span className="text-white/68">{model.providerLabel}: {keyState}.</span>{" "}{message}
+      <span className="text-text-secondary">{model.providerLabel}: {keyState}.</span>{" "}{message}
     </div>
   );
 }
@@ -388,13 +368,13 @@ function GatewayBadge({ gateway, loading }: { gateway: GatewayStatus | null; loa
 
   return (
     <span
-      className={cn(
-        "inline-flex h-8 w-fit items-center gap-2 rounded-lg border px-3 text-[12px] font-semibold",
+      className={cx(
+        "inline-flex h-8 w-fit items-center gap-2 rounded-lg border px-3 text-caption-1-semibold",
         gateway?.status === "configured"
-          ? "border-accent/45 bg-accent/12 text-blue-100"
+          ? "border-accent-500/30 bg-accent-500/10 text-text-primary"
           : gateway?.status === "error"
-            ? "border-red-400/30 bg-red-500/10 text-red-100"
-            : "border-white/[0.1] bg-white/[0.045] text-white/50",
+            ? "border-border-error-default bg-background-secondary-default text-text-error-primary"
+            : "border-border-button-default bg-background-secondary-default text-text-secondary",
       )}
     >
       {gateway?.status === "configured" ? <CheckCircle2 size={14} /> : <Server size={14} />}
@@ -406,23 +386,23 @@ function GatewayBadge({ gateway, loading }: { gateway: GatewayStatus | null; loa
 function StatusLine({ status, message }: { status: StatusTone; message: string }) {
   const statusClassName =
     status === "passed"
-      ? "border-accent/45 bg-accent/12 text-blue-100"
+      ? "border-accent-500/30 bg-accent-500/10 text-text-primary"
       : status === "failed"
-        ? "border-red-400/30 bg-red-500/10 text-red-100"
+        ? "border-border-error-default bg-background-secondary-default text-text-error-primary"
         : status === "checking"
-          ? "border-white/[0.14] bg-white/[0.07] text-white/72"
-          : "border-white/[0.08] bg-white/[0.035] text-white/44";
+          ? "border-border-button-default bg-background-secondary-default text-text-primary"
+          : "border-border-button-default bg-background-secondary-default text-text-secondary";
 
   return (
-    <div className={cn("flex min-h-10 items-center gap-3 rounded-lg border px-3 text-[13px] font-medium", statusClassName)}>
+    <div role="status" className={cx("flex min-h-10 items-center gap-3 rounded-lg border px-3 text-body-2-medium", statusClassName)}>
       {status === "passed" ? (
-        <CheckCircle2 size={15} className="shrink-0 text-accent" />
+        <CheckCircle2 size={15} className="shrink-0 text-accent-500" />
       ) : status === "failed" ? (
-        <XCircle size={15} className="shrink-0 text-red-200" />
+        <XCircle size={15} className="shrink-0 text-text-error-primary" />
       ) : status === "checking" ? (
-        <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-white/24 border-t-white/80" />
+        <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-border-button-default border-t-border-focus-ring" />
       ) : (
-        <LockKeyhole size={15} className="shrink-0 text-white/34" />
+        <LockKeyhole size={15} className="shrink-0 text-text-secondary" />
       )}
       <span>{message}</span>
     </div>
@@ -447,12 +427,12 @@ function StatusText({
             ? "Unsaved model changes."
             : "Model settings saved.";
 
-  return <p className="m-0 text-[12px] font-medium text-white/42">{text}</p>;
+  return <p role="status" className="m-0 text-caption-1-medium text-text-secondary">{text}</p>;
 }
 
 function gatewayMessage(gateway: GatewayStatus | null) {
   if (!gateway) return "Loading gateway status.";
-  if (gateway.status === "configured") return "Server-side model gateway is reachable for settings.";
+  if (gateway.status === "configured") return "Gateway configured. Check connectivity to verify access.";
   if (gateway.status === "error") return gateway.issues[0]?.message ?? "Gateway needs setup.";
   return "Gateway is disabled. Direct Gemini runtime remains available.";
 }

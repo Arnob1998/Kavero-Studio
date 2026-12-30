@@ -74,11 +74,19 @@ Drive is a separate connection: enable Drive API and register `https://YOUR_DOMA
 
 Use private buckets for managed Supabase storage. Verify the bucket names used by your selected features and provision them through your database/storage deployment; do not assume every bucket exists after applying the base schema. Local filesystem storage requires a persistent writable absolute directory and is intended for a single node.
 
+## Generate and Canvas
+
+**Open in Canvas** links a saved Gallery image to a design on the same installation. The original must remain accessible through its storage provider. Unsaved images use a separate Canvas upload and consume additional storage. Downloading the result works independently of Canvas.
+
+- Local Docker uses the `local-first` profile with managed filesystem storage. Persist `/data/kavero-storage` across container replacements. Canvas requires a signed-in user and works without Google Drive in this configuration.
+- For a self-hosted `cloud` deployment, set `KAVERO_STORAGE_PROVIDER=kavero-managed` and configure the backend above to use Generate, Gallery and Canvas without Drive. Without this setting the cloud profile uses Google Drive. Changing the provider affects new writes. Existing Drive files still require their original connection.
+
 ## Production acceptance
 
 - Verify login/logout and redirects on the real HTTPS origin.
 - Use two accounts to verify private designs, prompts and files remain isolated.
 - Generate, save, reopen, export and exercise interrupted-save recovery.
+- Open a generated image in Canvas, reload the design and verify that its image layer still loads after a restart.
 - For Drive, test disconnect/reconnect and revoked authorization.
 - Confirm a user without provider credentials cannot consume operator credentials when your deployment promises BYOK-only access.
 - Verify database and object backups can be restored together.

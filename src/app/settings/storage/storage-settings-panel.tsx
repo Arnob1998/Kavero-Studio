@@ -1,17 +1,18 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DeploymentProfile } from "@/lib/deployment-profile";
-import { storageConnectionPhase, storageConnectionSchema, storageResultUrl, storageReturnPath, type StorageConnectionStatus, type StorageNotice } from "@/modules/storage/connection";
+import { storageConnectionAction, storageConnectionPhase, storageConnectionSchema, storageReturnPath, type StorageConnectionStatus, type StorageNotice } from "@/modules/storage/connection";
 import { StorageView } from "./storage-view";
-import { startStorageConnection } from "./start-storage-connection";
-export function StorageSettingsPanel({ deploymentProfile = "cloud", next = "/settings/storage", initialResult }: { deploymentProfile?: DeploymentProfile; next?: string; initialResult?: "connected" | "error" }) {
-  const managed = deploymentProfile === "local-first", safeNext = storageReturnPath(next);
+import { StorageDialog } from "@/modules/storage/components/storage-dialog";
+export function StorageSettingsPanel({ deploymentProfile = "cloud", chooser = false, local = false, driveEnabled = true, managed = deploymentProfile === "local-first", next = "/settings/storage", initialResult }: { deploymentProfile?: DeploymentProfile; chooser?: boolean; local?: boolean; driveEnabled?: boolean; managed?: boolean; next?: string; initialResult?: "connected" | "error" }) {
+  const safeNext = storageReturnPath(next);
   const [status, setStatus] = useState<StorageConnectionStatus | null>(null);
   const [checking, setChecking] = useState(!managed), [unavailable, setUnavailable] = useState(false);
   const [signInRequired, setSignInRequired] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [connecting, setConnecting] = useState(false), [disconnecting, setDisconnecting] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false), [notice, setNotice] = useState<StorageNotice>(null);
-  const active = useRef(true), request = useRef<AbortController | null>(null), connectingRef = useRef(false);
+  const active = useRef(true), request = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
     if (managed) return;
     request.current?.abort(); const controller = new AbortController(); request.current = controller;
@@ -32,18 +33,6 @@ export function StorageSettingsPanel({ deploymentProfile = "cloud", next = "/set
     } finally { if (active.current && !controller.signal.aborted) setChecking(false); }
   }, [managed, initialResult]);
   useEffect(() => { active.current = true; void load(); return () => { active.current = false; request.current?.abort(); }; }, [load]);
-  useEffect(() => { const restore = () => { connectingRef.current = false; setConnecting(false); }; window.addEventListener("pageshow", restore); return () => window.removeEventListener("pageshow", restore); }, []);
-  async function connect() {
-    if (connectingRef.current) return;
-    connectingRef.current = true; setConnecting(true); setNotice(null);
-    let navigating = false;
-    try {
-      const result = await startStorageConnection(safeNext);
-      if (!active.current) return;
-      window.location.assign("url" in result ? result.url : storageResultUrl(result.reason, safeNext)); navigating = true;
-    } catch { if (active.current) { window.location.assign(storageResultUrl("error", safeNext)); navigating = true; } }
-    finally { if (active.current && !navigating) { connectingRef.current = false; setConnecting(false); } }
-  }
   async function disconnect() {
     if (disconnecting) return;
     setDisconnecting(true); setNotice(null);
@@ -56,6 +45,7 @@ export function StorageSettingsPanel({ deploymentProfile = "cloud", next = "/set
     } catch { if (active.current) setNotice({ kind: "error", title: "We couldn’t confirm the disconnect", text: "Check your connection status before trying again." }); throw Error("Disconnect failed"); }
     finally { if (active.current) setDisconnecting(false); }
   }
-  return <StorageView phase={managed ? "managed" : checking ? "checking" : unavailable ? "unavailable" : storageConnectionPhase(status)} status={status} notice={notice} isConnecting={connecting} isDisconnecting={disconnecting} confirmDisconnect={confirmDisconnect} next={safeNext} signInRequired={signInRequired}
-    onConnect={() => void connect()} onCheck={() => { setConfirmDisconnect(false); void load(); }} onAskDisconnect={() => { setNotice(null); setConfirmDisconnect(true); }} onCloseDisconnect={() => { setConfirmDisconnect(false); setNotice(null); }} onDisconnect={disconnect} />;
+  return <><StorageView onSwitch={() => setSwitching(true)} chooser={chooser} local={local} driveEnabled={driveEnabled} confirmDrive={managed && initialResult === "connected"} phase={managed ? "managed" : checking ? "checking" : unavailable ? "unavailable" : storageConnectionPhase(status)} status={status} notice={notice} isConnecting={false} isDisconnecting={disconnecting} confirmDisconnect={confirmDisconnect} next={safeNext} signInRequired={signInRequired}
+    onConnect={() => setConnecting(true)} onCheck={() => { setConfirmDisconnect(false); void load(); }} onAskDisconnect={() => { setNotice(null); setConfirmDisconnect(true); }} onCloseDisconnect={() => { setConfirmDisconnect(false); setNotice(null); }} onDisconnect={disconnect} />
+    {(connecting || switching) && <StorageDialog next={safeNext} reconnect={!switching && storageConnectionAction(status) === "reconnect"} close={() => { setConnecting(false); setSwitching(false); }} />}</>;
 }

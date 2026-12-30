@@ -11,15 +11,14 @@ export async function getGalleryData(supabase: SupabaseClient, userId: string, o
   const totalPages = Math.max(1, Math.ceil((generationCount ?? 0) / GALLERY_PAGE_SIZE));
   const requestedPage = Number(options.page);
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, totalPages) : 1;
-  const [{ data: connection }, { data: runs, error: runsError }] =
+  const [{ data: connection, error: connectionError }, { data: runs, error: runsError }] =
     await Promise.all([
       supabase
         .from("user_drive_connections")
-        .select("folder_name, google_email, status")
+        .select("folder_name, google_email, status, folder_status")
         .eq("user_id", userId)
         .eq("provider", "google-drive")
-        .eq("status", "active")
-        .maybeSingle(),
+        .maybeSingle().then(result => result, () => ({ data: null, error: true })),
       (() => {
         const query = supabase.from("generation_runs").select(
           "id, prompt, model_id, model_label, settings, generated_text, created_at, generated_images(id, variant, mime_type, drive_file_id, drive_file_name, drive_web_view_link, drive_metadata_file_id, drive_status, storage_provider, storage_kind, storage_status, storage_ref, metadata_storage_ref, storage_metadata, storage_external_id, storage_external_url, created_at)",
@@ -36,6 +35,7 @@ export async function getGalleryData(supabase: SupabaseClient, userId: string, o
   return {
     page, totalPages,
     connection,
+    storageError: !!connectionError,
     runs: normalizeGalleryRuns((runs ?? []) as GalleryRun[]),
     generationCount,
   };

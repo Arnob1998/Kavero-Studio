@@ -49,3 +49,14 @@ it("does not need received bytes or saved history to report a dispatched receipt
   const response = await generationSubmissionStatus(request()); expect(response.status).toBe(200);
   expect((await response.json()).outputs).toEqual([]);
 });
+
+it("reports expected identities and ignores private metadata and receipt order in the revision", async () => {
+  const variants = [{ variant: 1, state: "received", outputs: [{ id: "a", sha256: "SECRET" }, { id: "b" }] }];
+  db({ generation_submissions: { id: "submission", variant_count: 2 }, generation_submission_variants: variants });
+  const first = await (await generationSubmissionStatus(request())).json();
+  expect(first.expectedCount).toBe(2);
+  expect(first.variants).toEqual([{ variant: 1, state: "received", outputIds: ["a","b"] }]);
+  expect(first.revision).toMatch(/^[a-f0-9]{64}$/);
+  variants[0].outputs.reverse();
+  expect((await (await generationSubmissionStatus(request())).json()).revision).toBe(first.revision);
+});

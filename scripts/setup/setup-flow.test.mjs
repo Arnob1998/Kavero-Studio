@@ -87,7 +87,7 @@ describe("setup flow values", () => {
 
   it("builds model-specific Model Hub handoffs without making them global model defaults", () => {
     expect(starterModelHubUrl({KAVERO_APP_PORT:"3000",imageGeneration:"local",starterLocalProfile:setupLocalModels[1].value})).toBe("http://127.0.0.1:3000/settings/models?source=local&starterProfile=qwen-image-2.1-q3-evaluation");
-    expect(starterModelHubUrl({KAVERO_APP_PORT:"3001",imageGeneration:"providers",starterModelAlias:setupApiModels[3].value})).toContain("source=cloud&starterModel=kavero-image-openai-gpt-image-2");
+    expect(starterModelHubUrl({KAVERO_APP_PORT:"3001",imageGeneration:"providers",starterModelAlias:setupApiModels.find(model => model.provider === "openai").value})).toContain("source=cloud&starterModel=kavero-image-openai-gpt-image-2-6-flare");
     expect(starterModelHubUrl({KAVERO_APP_PORT:"3000",imageGeneration:"later"})).toBe("http://127.0.0.1:3000/settings/models");
   });
 
@@ -105,6 +105,7 @@ describe("setup flow values", () => {
     const calls = [];
     const prompts = {
       isCancel: () => false,
+      select: async () => "gpt-image-2.5-flare",
       multiselect: async (options) => {
         calls.push(["multiselect", options]);
         return ["openai", "azure-openai-image"];
@@ -116,7 +117,7 @@ describe("setup flow values", () => {
       text: async (options) => {
         calls.push(["text", options]);
         if (options.message.endsWith("endpoint")) return "https://images.openai.azure.com";
-        if (options.message.endsWith("API version")) return "2024-02-01";
+        if (options.message.endsWith("API version")) return "2025-04-01-preview";
         return "image-deployment";
       },
     };
@@ -128,9 +129,9 @@ describe("setup flow values", () => {
       OPENAI_API_KEY: "openai-key",
       AZURE_IMAGE_API_KEY: "azure-image-key",
       AZURE_IMAGE_API_BASE: "https://images.openai.azure.com",
-      AZURE_IMAGE_API_VERSION: "2024-02-01",
+      AZURE_IMAGE_API_VERSION: "2025-04-01-preview",
       AZURE_IMAGE_DEPLOYMENT_NAME: "image-deployment",
-      AZURE_IMAGE_BASE_MODEL: "gpt-image-2",
+      AZURE_IMAGE_BASE_MODEL: "gpt-image-2.5-flare",
     });
     expect(calls[0][1].options.some((option) => option.value === "ollama")).toBe(false);
     expect(calls.some(([, options]) => options.message?.includes("Gemini"))).toBe(false);

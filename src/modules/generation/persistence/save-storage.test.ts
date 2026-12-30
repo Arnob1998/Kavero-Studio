@@ -10,6 +10,27 @@ const ref:StoredObjectRef={providerId:"kavero-managed",kind:"managed",purpose:"g
 function backend(){const objects=new Map<string,Buffer>();let loseAck=false;const readObject=vi.fn(async ({ref}:{ref:StoredObjectRef})=>{const bytes=objects.get(ref.objectKey);if(!bytes)throw new StorageError("missing",{code:"missing",providerId:"kavero-managed"});return{data:bytes,mimeType:"image/png"};});const uploadObject=vi.fn(async(input:{data:Buffer;metadata:Record<string,unknown>})=>{objects.set(String(input.metadata.objectKey),Buffer.from(input.data));if(loseAck)throw new Error("lost upload acknowledgement");return{ref};});return{objects,readObject,uploadObject,ensureReady:vi.fn(async()=>({ready:true})),id:"local-filesystem",lose:()=>{loseAck=true;}};}
 beforeEach(()=>{vi.resetAllMocks();vi.stubGlobal("fetch",vi.fn());mocks.realpath.mockImplementation(async value=>value);mocks.stat.mockResolvedValue({dev:1,ino:2,isDirectory:()=>true});mocks.connection.mockResolvedValue({folder_id:"new-root"});mocks.token.mockResolvedValue("token");mocks.account.mockResolvedValue("original-account");});
 describe("verified save storage",()=>{
+ it("distinguishes replacement directories whose file IDs round to the same number", async () => {
+   mocks.resolve.mockReturnValue({ ok: true, backend: backend() });
+   const env = { KAVERO_STORAGE_PROVIDER: "kavero-managed", KAVERO_LOCAL_STORAGE_ROOT: "mounted" };
+   let id = "9007199254740992";
+   mocks.stat.mockImplementation(async (_path, options) => ({
+     dev: 1, ino: options?.bigint ? BigInt(id) : Number(id), isDirectory: () => true,
+   }));
+   const storage = await resolveSaveStorage("owner", {}, undefined, { env });
+   id = "9007199254740993";
+   await expect(storage.assertLocation!()).rejects.toThrow("original storage location");
+   await expect(resolveSaveStorage("owner", {}, storage.destination, { env })).rejects.toThrow("original storage location");
+ });
+ it("honors a verified restore only for the bound physical directory", async () => {
+   mocks.resolve.mockReturnValue({ ok: true, backend: backend() });
+   const env = { KAVERO_STORAGE_PROVIDER: "kavero-managed", KAVERO_LOCAL_STORAGE_ROOT: "restored" };
+   const pinned = { providerId: "kavero-managed" as const, backendId: "local-filesystem" as const, location: bytesSHA("original|1|2") };
+   const restore = { ...env, KAVERO_VERIFIED_STORAGE_RESTORE: bytesSHA("restored|1|2") + ":" + pinned.location };
+   await expect(resolveSaveStorage("owner", {}, pinned, { env: restore })).resolves.toMatchObject({ destination: pinned });
+   mocks.stat.mockResolvedValue({ dev: 1, ino: 3, isDirectory: () => true });
+   await expect(resolveSaveStorage("owner", {}, pinned, { env: restore })).rejects.toThrow("does not match");
+ });
  it("reuses matching existing managed bytes without another upload",async()=>{const b=backend();b.objects.set(ref.objectKey,Buffer.from([1,2,3]));await ensureSaveObject({destination:{providerId:"kavero-managed",backendId:"local-filesystem",location:"root"},backend:b as unknown as SaveStorage["backend"]},"owner",ref,Buffer.from([1,2,3]),"image/png",()=>{});expect(b.uploadObject).not.toHaveBeenCalled();});
  it("recovers an upload whose acknowledgement disappeared",async()=>{const b=backend();b.lose();await ensureSaveObject({destination:{providerId:"kavero-managed",backendId:"local-filesystem",location:"root"},backend:b as unknown as SaveStorage["backend"]},"owner",ref,Buffer.from([1,2,3]),"image/png",()=>{});expect(b.uploadObject).toHaveBeenCalledTimes(1);expect(b.objects.size).toBe(1);});
  it("does not redownload a successfully acknowledged immutable create",async()=>{const b=backend();await ensureSaveObject({destination:{providerId:"kavero-managed",backendId:"local-filesystem",location:"root"},backend:b as unknown as SaveStorage["backend"]},"owner",ref,Buffer.from([1,2,3]),"image/png",()=>{});expect(b.readObject).toHaveBeenCalledTimes(1);expect(b.uploadObject).toHaveBeenCalledTimes(1);});

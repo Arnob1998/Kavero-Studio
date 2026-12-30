@@ -1,3 +1,7 @@
+// @ts-expect-error Native PNG fixture has no declarations.
+import { pngFixture } from "../../../../scripts/local-generation/png-fixture.mjs";
+const canvasPng = pngFixture({ width: 8, height: 8 }).toString("base64") as string;
+import * as evidence from "@/modules/model-providers/server/operation-evidence";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredObjectRef } from "@/modules/storage/storage-provider";
 
@@ -58,6 +62,19 @@ type DriveStatus = "active" | "reconnect_required" | null;
 const user = { id: "user-1" };
 
 describe("canvas AI Local-first access", () => {
+  // Keep account, plan and Drive checks independent of deployment readiness.
+  function withVerifiedFixture() {
+    const guard = vi.spyOn(evidence, "requireEvidence").mockReturnValue(null);
+    return guard;
+  }
+
+  it("keeps the verification requirement for Local-first accounts without Drive", async () => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
+    const response = await imageGeneratePost(imageGenerateRequest());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({code:"verification-required"});
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     vi.unstubAllEnvs();
@@ -106,9 +123,11 @@ describe("canvas AI Local-first access", () => {
     });
   });
 
-  it("allows Local-first free users without Google Drive through canvas image generation", async () => {
+  it("allows Local-first free users without Google Drive through canvas image generation", async ({onTestFinished}) => {
+    const fixture = withVerifiedFixture();
+    onTestFinished(() => fixture.mockRestore());
     vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
-    mocks.generateContent.mockResolvedValue(okImageResponse("canvas-image"));
+    mocks.generateContent.mockResolvedValue(okImageResponse(canvasPng));
 
     const response = await imageGeneratePost(imageGenerateRequest());
     const body = await response.json();
@@ -135,7 +154,9 @@ describe("canvas AI Local-first access", () => {
     );
   });
 
-  it("allows Local-first Auto Segment to read managed source bytes without Google Drive", async () => {
+  it("allows Local-first Auto Segment to read managed source bytes without Google Drive", async ({onTestFinished}) => {
+    const fixture = withVerifiedFixture();
+    onTestFinished(() => fixture.mockRestore());
     vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
     mocks.createAdminClient.mockReturnValue(
       createCanvasAiAdmin({
@@ -173,9 +194,11 @@ describe("canvas AI Local-first access", () => {
     );
   });
 
-  it("allows Cloud/default users with connected Drive regardless of stored plan", async () => {
+  it("allows Cloud/default users with connected Drive regardless of stored plan", async ({onTestFinished}) => {
+    const fixture = withVerifiedFixture();
+    onTestFinished(() => fixture.mockRestore());
     mocks.createAdminClient.mockReturnValue(createCanvasAiAdmin({ plan: "free", driveStatus: "active" }));
-    mocks.generateContent.mockResolvedValue(okImageResponse("cloud-canvas-image"));
+    mocks.generateContent.mockResolvedValue(okImageResponse(canvasPng));
 
     const response = await imageGeneratePost(imageGenerateRequest());
 
@@ -197,10 +220,10 @@ describe("canvas AI Local-first access", () => {
     expect(mocks.generateContent).not.toHaveBeenCalled();
   });
 
-  it("defaults invalid deployment profiles to Cloud and does not infer Local-first from storage envs", async () => {
+  it("keeps Drive as the default when only the managed backend is configured", async () => {
     vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "LOCAL-FIRST");
     vi.stubEnv("KAVERO_AUTH_MODE", "password");
-    vi.stubEnv("KAVERO_STORAGE_PROVIDER", "kavero-managed");
+    vi.stubEnv("KAVERO_STORAGE_PROVIDER", undefined);
     vi.stubEnv("KAVERO_MANAGED_STORAGE_BACKEND", "local-filesystem");
     vi.stubEnv("KAVERO_LOCAL_STORAGE_ROOT", "C:\\kavero-storage");
     mocks.createAdminClient.mockReturnValue(createCanvasAiAdmin({ plan: "free", driveStatus: null }));
@@ -213,8 +236,9 @@ describe("canvas AI Local-first access", () => {
     });
   });
 
-  it("keeps Gemini provider-key gates for Local-first Canvas AI routes", async () => {
-    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
+  it.each(["local-first", "cloud"])("keeps provider-key checks on managed Canvas AI routes on %s", async profile => {
+    vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", profile);
+    vi.stubEnv("KAVERO_STORAGE_PROVIDER", "kavero-managed");
     mocks.getUserProviderApiKey.mockResolvedValue(null);
 
     const imageResponse = await imageGeneratePost(imageGenerateRequest());
@@ -260,11 +284,13 @@ describe("canvas AI Local-first access", () => {
     expect(mocks.generateContent).not.toHaveBeenCalled();
   });
 
-  it("does not require the in-app Gemini key for Local-first canvas image generation when the gateway is configured", async () => {
+  it("does not require the in-app Gemini key for Local-first canvas image generation when the gateway is configured", async ({onTestFinished}) => {
+    const fixture = withVerifiedFixture();
+    onTestFinished(() => fixture.mockRestore());
     vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
     configureGateway();
     mocks.getUserProviderApiKey.mockResolvedValue(null);
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => litellmImageResponse("canvas-gateway-image")));
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => litellmImageResponse(canvasPng)));
 
     const response = await imageGeneratePost(imageGenerateRequest());
     const body = await response.json();
@@ -275,7 +301,9 @@ describe("canvas AI Local-first access", () => {
     expect(mocks.generateContent).not.toHaveBeenCalled();
   });
 
-  it("does not require the in-app Gemini key for Local-first Auto Segment when the gateway is configured", async () => {
+  it("does not require the in-app Gemini key for Local-first Auto Segment when the gateway is configured", async ({onTestFinished}) => {
+    const fixture = withVerifiedFixture();
+    onTestFinished(() => fixture.mockRestore());
     vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
     configureGateway();
     mocks.getUserProviderApiKey.mockResolvedValue(null);
@@ -475,6 +503,7 @@ function createCanvasAiAdmin({
   assetRow?: Record<string, unknown> | null;
 }) {
   return {
+    auth: { admin: { getUserById: async (id: string) => ({ data: { user: { id, app_metadata: {} } } }) } },
     from(table: string) {
       return createQuery(table, { plan, driveStatus, assetRow });
     },

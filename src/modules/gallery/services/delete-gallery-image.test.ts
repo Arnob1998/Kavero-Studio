@@ -89,6 +89,32 @@ describe("deleteGalleryImage", () => {
     } as any;
   };
 
+  it("keeps the image when the metadata belongs to another Drive account", async () => {
+    const supabase = createMockSupabase({
+      data: {
+        id: "img-1",
+        storage_ref: storageRef({ metadata: { driveAccountId: "current" } }),
+        metadata_storage_ref: storageRef({
+          purpose: "generated-metadata",
+          objectKey: "metadata",
+          externalId: "metadata",
+          metadata: { driveAccountId: "original" },
+        }),
+      },
+    });
+    mockDeleteGoogleDriveGeneratedImageFiles.mockResolvedValueOnce({ success: false, reason: "account-mismatch" });
+
+    const result = await deleteGalleryImage(supabase, "user-1", "img-1", true);
+
+    expect(result).toMatchObject({ success: false, status: 409 });
+    expect(mockDeleteGoogleDriveGeneratedImageFiles).toHaveBeenCalledWith({
+      userId: "user-1",
+      fileIds: ["storage-file-1", "metadata"],
+      driveAccountIds: ["current", "original"],
+    });
+    expect(supabase.__mocks.fromMock).toHaveBeenCalledTimes(1);
+  });
+
   it("returns 500 if loading image fails", async () => {
     const supabase = createMockSupabase({ error: new Error("DB error") });
     const result = await deleteGalleryImage(supabase, "user-1", "img-1", false);
@@ -347,7 +373,7 @@ describe("deleteGalleryImage", () => {
     expect(result).toEqual({ success: true, removed: true, driveFilesDeleted: true });
   });
 
-  it("skips unsupported provider refs and still deletes the DB row", async () => {
+  it("retains the record when a file provider is unsupported", async () => {
     const supabase = createMockSupabase({
       data: {
         id: "img-1",
@@ -373,7 +399,7 @@ describe("deleteGalleryImage", () => {
 
     expect(mockDeleteGoogleDriveGeneratedImageFiles).not.toHaveBeenCalled();
     expect(mockDeleteStorageObjects).not.toHaveBeenCalled();
-    expect(result).toEqual({ success: true, removed: true, driveFilesDeleted: true });
+    expect(result).toMatchObject({ success: false, status: 409 });
   });
 
   it("treats managed missing-object deletes as safe when dispatch reports success", async () => {

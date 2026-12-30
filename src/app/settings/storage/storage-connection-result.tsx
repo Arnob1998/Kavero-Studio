@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { storageResultUrl, type StorageResultReason } from "@/modules/storage/connection";
-import { startStorageConnection } from "./start-storage-connection";
+import { startStorageConnection } from "@/modules/storage/start-storage-connection";
 import { StorageResultView } from "./storage-result-view";
 export function StorageConnectionResult({ reason, next }: { reason: StorageResultReason; next: string }) {
   const [pending, setPending] = useState(false), [failed, setFailed] = useState(false), active = useRef(true), busy = useRef(false);

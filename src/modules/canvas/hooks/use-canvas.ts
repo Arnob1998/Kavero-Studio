@@ -1400,6 +1400,20 @@ export function useCanvasState(options: UseCanvasStateOptions = {}) {
 
   // ── Object manipulation ─────────────────────────────────────────────
 
+  const commitObjectEdit = useCallback(
+    ({ canvas, pageId }: { canvas: fabric.Canvas; pageId: string }, target: fabric.FabricObject, patch: Partial<fabric.FabricObject>) => {
+      target.set(typeof patch.angle === "number" ? { ...patch, angle: normalizeRotationDegrees(patch.angle) } : patch);
+      target.setCoords();
+      canvas.setActiveObject(target);
+      canvas.requestRenderAll();
+      saveHistory(pageId);
+      setSelectedObject(target);
+      refreshLayers(pageId);
+      refreshSelectedObject((version) => version + 1);
+    },
+    [refreshLayers, saveHistory],
+  );
+
   const updateSelectedObject = useCallback(
     (props: Record<string, unknown>) => {
       const canvas = getActiveCanvas();
@@ -1420,16 +1434,9 @@ export function useCanvasState(options: UseCanvasStateOptions = {}) {
         }
       }
 
-      target.set(nextProps as Partial<fabric.FabricObject>);
-      target.setCoords();
-      canvas.setActiveObject(target);
-      canvas.requestRenderAll();
-      saveHistory(pageId);
-      setSelectedObject(target);
-      refreshLayers(pageId);
-      refreshSelectedObject((version) => version + 1);
+      commitObjectEdit({ canvas, pageId }, target, nextProps as Partial<fabric.FabricObject>);
     },
-    [getActiveCanvas, refreshLayers, selectedObject, saveHistory]
+    [commitObjectEdit, getActiveCanvas, selectedObject]
   );
 
   const setImageBorderRadius = useCallback(
@@ -2177,21 +2184,14 @@ export function useCanvasState(options: UseCanvasStateOptions = {}) {
           const next: Partial<fabric.FabricObject> = {};
           if (left !== undefined) next.left = left;
           if (top !== undefined) next.top = top;
-          if (rotation !== undefined) next.angle = normalizeRotationDegrees(rotation);
+          if (rotation !== undefined) next.angle = rotation;
           if (scaleX !== undefined) next.scaleX = scaleX;
           if (scaleY !== undefined) next.scaleY = scaleY;
           if (skewX !== undefined) next.skewX = skewX;
           if (skewY !== undefined) next.skewY = skewY;
           if (width !== undefined) next.scaleX = width / Math.max(1, target.width || 1);
           if (height !== undefined) next.scaleY = height / Math.max(1, target.height || 1);
-          target.set(next);
-          target.setCoords();
-          active.canvas.setActiveObject(target);
-          active.canvas.requestRenderAll();
-          saveHistory(active.pageId);
-          setSelectedObject(target);
-          refreshLayers(active.pageId);
-          refreshSelectedObject((version) => version + 1);
+          commitObjectEdit(active, target, next);
           return canvasToolSuccess("transform_object", `Transformed object ${objectId}.`, {
             changedObjectIds: [objectId],
             selectedObjectIds: [objectId],
@@ -2202,19 +2202,11 @@ export function useCanvasState(options: UseCanvasStateOptions = {}) {
           if (!active) return canvasToolFailure("rotate_object", "No active canvas.");
           const target = findLayerObjectById(active.canvas, objectId);
           if (!target) return canvasToolFailure("rotate_object", `Object ${objectId} was not found.`);
-          const nextRotation = normalizeRotationDegrees(rotation);
-          target.set({ angle: nextRotation });
-          target.setCoords();
-          active.canvas.setActiveObject(target);
-          active.canvas.requestRenderAll();
-          saveHistory(active.pageId);
-          setSelectedObject(target);
-          refreshLayers(active.pageId);
-          refreshSelectedObject((version) => version + 1);
-          return canvasToolSuccess("rotate_object", `Rotated object ${objectId} to ${nextRotation} degrees.`, {
+          commitObjectEdit(active, target, { angle: rotation });
+          return canvasToolSuccess("rotate_object", `Rotated object ${objectId} to ${target.angle} degrees.`, {
             changedObjectIds: [objectId],
             selectedObjectIds: [objectId],
-            data: { objectId, rotation: nextRotation },
+            data: { objectId, rotation: target.angle },
           });
         },
         flipObject: ({ objectId, mode }) => {
@@ -2224,14 +2216,7 @@ export function useCanvasState(options: UseCanvasStateOptions = {}) {
           if (!target) return canvasToolFailure("flip_object", `Object ${objectId} was not found.`);
           const flipX = mode === "horizontal" || mode === "both";
           const flipY = mode === "vertical" || mode === "both";
-          target.set({ flipX, flipY });
-          target.setCoords();
-          active.canvas.setActiveObject(target);
-          active.canvas.requestRenderAll();
-          saveHistory(active.pageId);
-          setSelectedObject(target);
-          refreshLayers(active.pageId);
-          refreshSelectedObject((version) => version + 1);
+          commitObjectEdit(active, target, { flipX, flipY });
           return canvasToolSuccess("flip_object", `Set object ${objectId} flip mode to ${mode}.`, {
             changedObjectIds: [objectId],
             selectedObjectIds: [objectId],
@@ -2243,14 +2228,7 @@ export function useCanvasState(options: UseCanvasStateOptions = {}) {
           if (!active) return canvasToolFailure("set_object_perspective", "No active canvas.");
           const target = findLayerObjectById(active.canvas, objectId);
           if (!target) return canvasToolFailure("set_object_perspective", `Object ${objectId} was not found.`);
-          target.set({ skewX, skewY });
-          target.setCoords();
-          active.canvas.setActiveObject(target);
-          active.canvas.requestRenderAll();
-          saveHistory(active.pageId);
-          setSelectedObject(target);
-          refreshLayers(active.pageId);
-          refreshSelectedObject((version) => version + 1);
+          commitObjectEdit(active, target, { skewX, skewY });
           return canvasToolSuccess("set_object_perspective", `Set object ${objectId} perspective to X ${skewX} degrees, Y ${skewY} degrees.`, {
             changedObjectIds: [objectId],
             selectedObjectIds: [objectId],
@@ -2524,6 +2502,7 @@ export function useCanvasState(options: UseCanvasStateOptions = {}) {
       arrangeSelected,
       canRedo,
       canUndo,
+      commitObjectEdit,
       deleteSelected,
       duplicateSelected,
       findLayerObjectById,

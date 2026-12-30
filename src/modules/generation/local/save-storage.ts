@@ -1,3 +1,4 @@
+import { ownerStorageProvider } from "@/modules/storage/preference";
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { getGoogleDriveConnection, getGoogleDriveAccessTokenForUser } from "@/lib/google-drive";
@@ -11,8 +12,8 @@ import {jobSnapshotForRecord} from "@/modules/model-providers/local/job-snapshot
 
 export const objectSHA = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 type DestinationRuntime = { destination: LocalSaveDestination; backend?: ManagedStorageBackend; token?: string };
-export async function resolveLocalSaveDestination(owner: string, admin: unknown): Promise<DestinationRuntime> {
-  const provider = process.env.KAVERO_STORAGE_PROVIDER?.trim() || "google-drive";
+export async function resolveLocalSaveDestination(owner: string, admin: unknown, pinned?: LocalSaveDestination): Promise<DestinationRuntime> {
+  const provider = pinned?.provider ?? await ownerStorageProvider(owner);
   if (provider === "google-drive") {
     const connection = await getGoogleDriveConnection(owner);
     if (!connection || !connection.google_email || connection.status !== "active" || connection.folder_status !== "available") throw new Error("local-save-storage-not-ready");
@@ -32,7 +33,7 @@ export async function resolveLocalSaveDestination(owner: string, admin: unknown)
     // This server-configured data directory is provisioned separately from the
     // application bundle; do not trace its contents into deployment artifacts.
     const root = await realpath(/* turbopackIgnore: true */ configuredRoot);
-    const info = await stat(/* turbopackIgnore: true */ root);
+    const info = await stat(/* turbopackIgnore: true */ root, { bigint: true });
     if (!info.isDirectory()) throw new Error("local-save-storage-not-ready");
     location = `${root}|device=${info.dev}|inode=${info.ino}`;
   } else {

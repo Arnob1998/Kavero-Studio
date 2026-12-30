@@ -1,5 +1,8 @@
+// @ts-expect-error Native PNG fixture has no declarations.
+import { pngFixture } from "../../../../scripts/local-generation/png-fixture.mjs";
 vi.mock("@/modules/generation/services/submission-service", () => ({ beginGenerationSubmission: mocks.beginSubmission }));
 vi.mock("@/modules/generation/persistence/persist-generated-images", () => ({ persistGeneratedImages: mocks.persist }));
+import * as evidence from "@/modules/model-providers/server/operation-evidence";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_IMAGE_GENERATION_MODEL_ALIAS } from "@/modules/model-providers";
 
@@ -81,7 +84,9 @@ import { POST } from "./route";
 type TableName = "user_metadata" | "generation_runs" | "generated_images";
 type FetchMock = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
-function okImageResponse(data = "AAAA", text = "Generated text") {
+const png = pngFixture({ width: 8, height: 8 }).toString("base64") as string;
+
+function okImageResponse(data = png, text = "Generated text") {
   return {
     candidates: [
       {
@@ -119,7 +124,7 @@ function textOnlyResponse(text = "Only text") {
   };
 }
 
-function gatewayImageResponse(data = "BBBB", text = "Gateway generated text") {
+function gatewayImageResponse(data = png, text = "Gateway generated text") {
   return {
     choices: [
       {
@@ -326,6 +331,12 @@ async function json(response: Response) {
   return response.json() as Promise<Record<string, unknown>>;
 }
 
+// Existing transport and persistence cases assume the deployment passed its probe.
+beforeEach(() => {
+  const checked = vi.spyOn(evidence, "requireEvidence").mockReturnValue(null);
+  return () => checked.mockRestore();
+});
+
 describe("/api/generate POST", () => {
   afterEach(() => vi.unstubAllEnvs());
   let supabase: ReturnType<typeof createSupabaseClient>;
@@ -424,6 +435,14 @@ describe("/api/generate POST", () => {
     expect(response.status).toBe(401);
     await expect(json(response)).resolves.toMatchObject({ error: "Sign in to generate images." });
     expect(mocks.getUserProviderApiKey).not.toHaveBeenCalled();
+  });
+
+  it("blocks missing capability evidence before provider traffic", async () => {
+    vi.mocked(evidence.requireEvidence).mockRestore();
+    const response = await POST(request(validBody()));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({code:"verification-required", error:expect.stringMatching(/verif/i)});
+    expect(mocks.generateContent).not.toHaveBeenCalled();
   });
 
   it("returns the current provider-key error when Gemini key is missing", async () => {
@@ -617,7 +636,7 @@ describe("/api/generate POST", () => {
       expect.objectContaining({
         variant: 1,
         mimeType: "image/png",
-        dataUrl: "data:image/png;base64,AAAA",
+        dataUrl: `data:image/png;base64,${png}`,
         text: "Generated text",
       }),
     ]);
@@ -711,7 +730,7 @@ describe("/api/generate POST", () => {
       expect.objectContaining({
         variant: 1,
         mimeType: "image/png",
-        dataUrl: "data:image/png;base64,BBBB",
+        dataUrl: `data:image/png;base64,${png}`,
         text: "Gateway generated text",
       }),
     ]);
@@ -730,7 +749,7 @@ describe("/api/generate POST", () => {
     mocks.createClient.mockResolvedValue(supabase);
     mocks.getUserProviderCredentials.mockResolvedValueOnce({ apiKey: "openai-user-key-0123456789" });
     const fetchImpl = vi.fn<FetchMock>(async () => gatewayJsonResponse({
-      data: [{ b64_json: "R0lGODlhAQABAIAAAAUEBA==", revised_prompt: "Revised product image" }],
+      data: [{ b64_json: png, revised_prompt: "Revised product image" }],
     }));
     vi.stubGlobal("fetch", fetchImpl);
 
@@ -759,7 +778,7 @@ describe("/api/generate POST", () => {
     expect(body).toMatchObject({
       model: "kavero-image-openai-gpt-image-2",
       modelLabel: "GPT Image 2",
-      images: [{ dataUrl: "data:image/png;base64,R0lGODlhAQABAIAAAAUEBA==", mimeType: "image/png" }],
+      images: [{ dataUrl: `data:image/png;base64,${png}`, mimeType: "image/png" }],
     });
     expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({
       model: "kavero-image-openai-gpt-image-2",
@@ -785,7 +804,7 @@ describe("/api/generate POST", () => {
     };
     mocks.getUserProviderCredentials.mockResolvedValueOnce(credentials);
     const fetchImpl = vi.fn<FetchMock>(async () => gatewayJsonResponse({
-      data: [{ b64_json: "R0lGODlhAQABAIAAAAUEBA==" }],
+      data: [{ b64_json: png }],
     }));
     vi.stubGlobal("fetch", fetchImpl);
 
@@ -817,11 +836,11 @@ describe("/api/generate POST", () => {
     });
     expect(body).toMatchObject({
       model: "kavero-image-azure-gpt-image-2",
-      modelLabel: "Azure GPT Image 2",
+      modelLabel: "Azure OpenAI image deployment",
     });
     expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({
       model: "kavero-image-azure-gpt-image-2",
-      modelLabel: "Azure GPT Image 2",
+      modelLabel: "Azure OpenAI image deployment",
     }));
   });
 
@@ -907,6 +926,48 @@ describe("/api/generate POST", () => {
     expect(response.status).toBe(502);
     expect(mocks.persist).not.toHaveBeenCalled();
     expect(admin.__mocks.generatedImageInsert).not.toHaveBeenCalled();
+  });
+
+  it("queues a matching selection without starting provider work in the request", async () => {
+    vi.stubEnv("KAVERO_GENERATION_QUEUE", "client");
+    const rpc = vi.fn().mockResolvedValue({ data: "queued" });
+    mocks.createAdminClient.mockReturnValue({ ...admin, rpc });
+    const req = request(validBody({ clientRunId: "matching-model" }));
+    req.headers.set("x-kavero-generation-owner", "user-1");
+    req.headers.set("Prefer", "respond-async");
+
+    const response = await POST(req);
+    expect(response.status).toBe(202);
+    expect(await json(response)).toEqual({ jobId: "queued", owner: "user-1" });
+    expect(rpc).toHaveBeenCalledOnce();
+    expect(mocks.beginSubmission).not.toHaveBeenCalled();
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+  });
+
+  it.each(["direct", "gateway", "queue"])("rejects a different Gemini model behind the selected alias before %s admission", async mode => {
+    if (mode === "gateway") enableGateway();
+    vi.stubEnv("KAVERO_GENERATION_QUEUE", mode === "queue" ? "client" : "");
+    const rpc = vi.fn().mockResolvedValue({ data: "queued" });
+    mocks.createAdminClient.mockReturnValue({ ...admin, rpc });
+    const fetchImpl = vi.fn<FetchMock>();
+    vi.stubGlobal("fetch", fetchImpl);
+    const req = request(validBody({
+      modelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
+      model: "gemini-3-pro-image-preview",
+      clientRunId: "different-model",
+    }));
+    req.headers.set("x-kavero-generation-owner", "user-1");
+    if (mode === "queue") req.headers.set("Prefer", "respond-async");
+
+    const response = await POST(req);
+    expect(response.status).toBe(409);
+    expect(await json(response)).toMatchObject({
+      details: { code: "model-selection-stale", selectedModelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS },
+    });
+    expect(rpc).not.toHaveBeenCalled();
+    expect(mocks.beginSubmission).not.toHaveBeenCalled();
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("returns a structured stale-selection conflict before upstream traffic", async () => {
@@ -1024,7 +1085,7 @@ describe("/api/generate POST", () => {
 
   it("persists gateway generations with generic alias and label metadata", async () => {
     enableGateway();
-    vi.stubGlobal("fetch", vi.fn(async () => gatewayJsonResponse(gatewayImageResponse("CCCC"))));
+    vi.stubGlobal("fetch", vi.fn(async () => gatewayJsonResponse(gatewayImageResponse(png))));
 
     const response = await POST(request(validBody({ prompt: "Gateway product image" })));
     const body = await json(response);
@@ -1046,7 +1107,7 @@ describe("/api/generate POST", () => {
     enableGateway();
     const fetchImpl = vi
       .fn()
-      .mockResolvedValueOnce(gatewayJsonResponse(gatewayImageResponse("DDDD", "First gateway result")))
+      .mockResolvedValueOnce(gatewayJsonResponse(gatewayImageResponse(png, "First gateway result")))
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ error: { message: "contains data:image/png;base64,SECRET" } }), {
           status: 503,
@@ -1108,10 +1169,52 @@ describe("/api/generate POST", () => {
     expect(mocks.generateContent).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("rejects undecodable provider bytes before saving (gateway=%s)", async gateway => {
+    const truncated = png.slice(0, 48);
+    if (gateway) {
+      enableGateway();
+      vi.stubGlobal("fetch", vi.fn(async () => gatewayJsonResponse(gatewayImageResponse(truncated))));
+    } else {
+      mocks.generateContent.mockResolvedValueOnce(okImageResponse(truncated));
+    }
+    const response = await POST(request(validBody()));
+    expect(response.status).toBe(502);
+    expect(mocks.persist).not.toHaveBeenCalled();
+    expect(await response.text()).not.toContain(truncated);
+  });
+
+  it("keeps the original variant when a sibling returns only text", async () => {
+    mocks.generateContent.mockResolvedValueOnce(textOnlyResponse("Only text"));
+    const response = await POST(request(validBody({ count: 2 })));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.images).toEqual([expect.objectContaining({ variant: 2 })]);
+    expect(body.warnings).toContainEqual(expect.stringContaining("Some outputs did not complete"));
+    expect(mocks.persist).toHaveBeenCalledWith(expect.objectContaining({ images: [expect.objectContaining({ variant: 2 })] }));
+    expect(mocks.generateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["jpeg", "webp"] as const)("keeps original %s bytes after decoding", async format => {
+    const { default: sharp } = await import("sharp");
+    const bytes = await sharp(Buffer.from(png, "base64")).toFormat(format).toBuffer();
+    const data = bytes.toString("base64");
+    mocks.generateContent.mockResolvedValueOnce(multiImageResponse([{ data, mimeType: `image/${format}` }]));
+    const response = await POST(request(validBody()));
+    expect(response.status).toBe(200);
+    expect((await response.json()).images[0].dataUrl).toBe(`data:image/${format};base64,${data}`);
+  });
+
+  it("rejects an image whose format differs from its declared MIME type", async () => {
+    mocks.generateContent.mockResolvedValueOnce(multiImageResponse([{ data: png, mimeType: "image/jpeg" }]));
+    const response = await POST(request(validBody()));
+    expect(response.status).toBe(502);
+    expect(mocks.persist).not.toHaveBeenCalled();
+  });
+
   it("preserves current partial Gemini failure warning behavior", async () => {
     mocks.generateContent
       .mockReset()
-      .mockResolvedValueOnce(okImageResponse("AAAA", "First result"))
+      .mockResolvedValueOnce(okImageResponse(png, "First result"))
       .mockRejectedValueOnce(new Error("Gemini failed"));
 
     const response = await POST(request(validBody({ count: 2 })));
@@ -1177,7 +1280,7 @@ describe("/api/generate POST", () => {
     expect(response.status).toBe(200);
     expect(mocks.generateContent).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: "gemini-3-pro-image-preview",
+        model: "gemini-3-pro-image",
         config: expect.objectContaining({
           imageConfig: { aspectRatio: "16:9", imageSize: "2K" },
           thinkingConfig: undefined,
@@ -1186,11 +1289,11 @@ describe("/api/generate POST", () => {
     );
   });
 
-  it("sends thinking config only for gemini-3.1-flash-image-preview", async () => {
+  it("sends thinking config only for stable Gemini 3.1 Flash Image from saved preview IDs", async () => {
     await POST(request(validBody({ model: "gemini-3.1-flash-image-preview", thinking: "deep" })));
     expect(mocks.generateContent).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        model: "gemini-3.1-flash-image-preview",
+        model: "gemini-3.1-flash-image",
         config: expect.objectContaining({ thinkingConfig: { thinkingLevel: "HIGH" } }),
       }),
     );
@@ -1202,7 +1305,7 @@ describe("/api/generate POST", () => {
 
     expect(mocks.generateContent).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        model: "gemini-3-pro-image-preview",
+        model: "gemini-3-pro-image",
         config: expect.objectContaining({ thinkingConfig: undefined }),
       }),
     );

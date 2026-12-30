@@ -1,7 +1,7 @@
 import { type ProviderCredentials, type SupportedProviderId } from "@/lib/provider-key-registry";
 import { getUserProviderCredentials } from "@/lib/provider-keys";
 import { getModelCatalogEntry } from "../catalog";
-import { validateModelAliasForSlot } from "../preferences";
+import { unavailableChatMessage, validateModelAliasForSlot } from "../preferences";
 import { getProviderKeyIdForModelProvider } from "../provider-key-mapping";
 import type { ModelCapabilitySlot, ModelProviderId } from "../types";
 import {
@@ -81,7 +81,7 @@ export async function resolveModelCredentials(
 ): Promise<ModelCredentialResolution> {
   const entry = getModelCatalogEntry(input.modelAlias);
   if (!entry) {
-    return failure(input, null, null, "unknown-alias", "Unknown model alias.");
+    return failure(input, null, null, "unknown-alias", unavailableChatMessage(input.modelAlias) ?? "Unknown model alias.");
   }
 
   const validation = validateModelAliasForSlot(input.modelAlias, input.slot);

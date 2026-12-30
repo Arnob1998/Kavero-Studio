@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SequencePlannerPanel, SequenceToggle } from "./sequence-planner-panel";
+import { beginSequenceAttempt, failSequenceAttempt, requestSequenceCancellation } from "../sequence";
 import type { SequencePersistenceRecord, SequencePlanDraft, SequencePlannerReferenceInput } from "../sequence";
 
 const references: SequencePlannerReferenceInput[] = [{
@@ -133,6 +134,30 @@ describe("Sequence planner review UI", () => {
     expect(screen.getByRole("button", { name: "Plan approved" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /generate sequence/i }));
     expect(onExecute).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers recovery instead of a paid resume when cancellation left the frame unresolved", () => {
+    const started = beginSequenceAttempt({
+      record: executionRecord(), frameId: "frame-2", attemptId: "second", startedAt: "2026-09-27T10:02:00Z",
+    });
+    if (!started.ok) throw new Error(started.reason);
+    const record = failSequenceAttempt({
+      record: requestSequenceCancellation(started.record, "2026-09-27T10:02:01Z"),
+      attemptId: "second", finishedAt: "2026-09-27T10:02:02Z", errorCode: "network_error", retryable: false,
+    });
+    const onRecover = vi.fn();
+    render(
+      <SequencePlannerPanel
+        state={{ status: "review", plan, approved: true, revision: 2 }} references={references} plannerLabel="Gemini" plannerEligible callsUsed={1}
+        onRequestPlan={vi.fn()} onChangePlan={vi.fn()} onApprove={vi.fn()}
+        onMoveReference={vi.fn()} onChangeReferenceRole={vi.fn()} onRemoveReference={vi.fn()}
+        execution={{ status: "cancelled", record, visuals: {}, message: "Stopped" }}
+        onRecover={onRecover}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Recover interrupted run" }));
+    expect(onRecover).toHaveBeenCalledOnce();
   });
 
   it("shows persisted progress and requests cancellation without discarding completed frames", () => {

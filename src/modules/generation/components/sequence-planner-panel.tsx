@@ -3,7 +3,7 @@
 import { ArrowDown, ArrowUp, Check, Loader2, Play, Plus, RotateCcw, Square, Sparkles, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { SequencePersistenceRecord, SequencePlanDraft, SequencePlannerReferenceInput, SequenceReferenceRole } from "../sequence";
-import { SEQUENCE_PRODUCT_LIMITS, sequenceReferenceRoles } from "../sequence";
+import { canResumePaidSequence, sequenceRecoveryAttempt, SEQUENCE_PRODUCT_LIMITS, sequenceReferenceRoles } from "../sequence";
 import { DownloadImagesButton } from "./download-images-button";
 
 export type SequencePlannerViewState =
@@ -54,6 +54,9 @@ export function SequencePlannerPanel({
   references,
   plannerLabel,
   plannerEligible,
+  planningBlocked = false,
+  approvalBlocked = false,
+  imageModelReady = true,
   callsUsed,
   onRequestPlan,
   onChangePlan,
@@ -74,6 +77,9 @@ export function SequencePlannerPanel({
   references: readonly SequencePlannerReferenceInput[];
   plannerLabel: string;
   plannerEligible: boolean;
+  planningBlocked?: boolean;
+  approvalBlocked?: boolean;
+  imageModelReady?: boolean;
   callsUsed: number;
   onRequestPlan: () => void;
   onChangePlan: (plan: SequencePlanDraft) => void;
@@ -91,13 +97,13 @@ export function SequencePlannerPanel({
   onRecover?: () => void;
 }) {
   const plan = state.status === "review" ? state.plan : null;
-  const canPlan = plannerEligible && callsUsed < SEQUENCE_PRODUCT_LIMITS.maximumPlannerCalls && state.status !== "loading";
+  const canPlan = !planningBlocked && plannerEligible && callsUsed < SEQUENCE_PRODUCT_LIMITS.maximumPlannerCalls && state.status !== "loading";
   const frozen = execution.status !== "idle" && execution.status !== "startup-error";
 
   return (
     <section
       aria-label="Sequence planner"
-      className="mx-auto mt-5 max-h-[calc(100svh-320px)] w-[min(940px,calc(100vw-32px))] overflow-y-auto rounded-2xl border border-white/[0.1] bg-black/48 p-4 text-left shadow-[0_28px_100px_rgb(0_0_0_/_0.56)] backdrop-blur-2xl [scrollbar-color:rgb(255_255_255_/_0.24)_transparent] sm:p-5"
+      className="mx-auto mt-5 max-h-[calc(100svh-320px)] w-full max-w-[940px] overflow-y-auto rounded-2xl border border-white/[0.1] bg-black/48 p-4 text-left shadow-[0_28px_100px_rgb(0_0_0_/_0.56)] backdrop-blur-2xl [scrollbar-color:rgb(255_255_255_/_0.24)_transparent] sm:p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.08] pb-4">
         <div>
@@ -142,18 +148,24 @@ export function SequencePlannerPanel({
       ) : null}
 
       {!plannerEligible ? (
-        <Notice tone="error">The selected chat model is not verified for sequence planning. Choose an eligible chat model in Settings.</Notice>
+        <Notice tone="error">The selected chat model is not verified for sequence planning. Choose a compatible Prompt assistant below or connect one in Settings.</Notice>
+      ) : !imageModelReady ? (
+        <Notice tone="error">Choose an active image model before planning.</Notice>
       ) : state.status === "loading" ? (
         <Notice><Loader2 className="animate-spin" size={14} /> Creating a structured plan for review…</Notice>
       ) : state.status === "error" ? (
         <Notice tone="error">{state.message}</Notice>
       ) : null}
 
+      {callsUsed >= SEQUENCE_PRODUCT_LIMITS.maximumPlannerCalls && state.status !== "loading" && !frozen ? (
+        <Notice>Planning limit reached. Use New sequence to start a fresh draft.</Notice>
+      ) : null}
       {plan ? (
         <PlanEditor
           plan={plan}
           references={references}
           approved={state.status === "review" && state.approved}
+          approvalBlocked={approvalBlocked || !plannerEligible || !imageModelReady}
           onChange={onChangePlan}
           onApprove={onApprove}
           execution={execution}
@@ -179,10 +191,11 @@ export function SequencePlannerPanel({
   );
 }
 
-function PlanEditor({ plan, references, approved, onChange, onApprove, execution, onExecute, onCancel, onResume, onRegenerate, onReplaceReference, onKeepPrevious, onRecover }: {
+function PlanEditor({ plan, references, approved, approvalBlocked, onChange, onApprove, execution, onExecute, onCancel, onResume, onRegenerate, onReplaceReference, onKeepPrevious, onRecover }: {
   plan: SequencePlanDraft;
   references: readonly SequencePlannerReferenceInput[];
   approved: boolean;
+  approvalBlocked: boolean;
   onChange: (plan: SequencePlanDraft) => void;
   onApprove: () => void;
   execution: SequenceExecutionViewState;
@@ -296,7 +309,7 @@ function PlanEditor({ plan, references, approved, onChange, onApprove, execution
         </button>
         <span className="flex items-center gap-3">
           <span className="text-[11px] font-bold text-white/48">{plan.frames.length} image calls after approval</span>
-          <button type="button" className={`inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[12px] font-extrabold transition ${approved ? "bg-emerald-500/18 text-emerald-100" : "bg-accent text-white hover:bg-accent-hover"}`} onClick={onApprove} disabled={approved || !isPlanReviewable(plan)}>
+          <button type="button" className={`inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[12px] font-extrabold transition ${approved ? "bg-emerald-500/18 text-emerald-100" : "bg-accent text-white hover:bg-accent-hover"}`} onClick={onApprove} disabled={approvalBlocked || approved || !isPlanReviewable(plan)}>
             <Check size={15} /> {approved ? "Plan approved" : "Approve plan"}
           </button>
         </span>
@@ -304,6 +317,7 @@ function PlanEditor({ plan, references, approved, onChange, onApprove, execution
       </fieldset>
       {approved ? (
         <ExecutionPanel
+          blocked={approvalBlocked}
           plan={plan}
           execution={execution}
           onExecute={onExecute}
@@ -319,7 +333,8 @@ function PlanEditor({ plan, references, approved, onChange, onApprove, execution
   );
 }
 
-function ExecutionPanel({ plan, execution, onExecute, onCancel, onResume, onRegenerate, onReplaceReference, onKeepPrevious, onRecover }: {
+function ExecutionPanel({ blocked, plan, execution, onExecute, onCancel, onResume, onRegenerate, onReplaceReference, onKeepPrevious, onRecover }: {
+  blocked: boolean;
   plan: SequencePlanDraft;
   execution: SequenceExecutionViewState;
   onExecute?: () => void;
@@ -333,7 +348,7 @@ function ExecutionPanel({ plan, execution, onExecute, onCancel, onResume, onRege
   if (execution.status === "idle" || execution.status === "startup-error") {
     return (
       <Notice tone={execution.status === "startup-error" ? "error" : "default"}>
-        <button type="button" className="inline-flex h-9 items-center gap-2 rounded-xl bg-accent px-3 text-[11px] font-extrabold text-white hover:bg-accent-hover" onClick={onExecute}>
+        <button type="button" className="inline-flex h-9 items-center gap-2 rounded-xl bg-accent px-3 text-[11px] font-extrabold text-white hover:bg-accent-hover" disabled={blocked} onClick={onExecute}>
           <Play size={14} /> {execution.status === "startup-error" ? "Try execution again" : "Generate sequence"}
         </button>
         {execution.status === "startup-error" ? execution.message : "Sequential execution saves every successful frame before continuing."}
@@ -345,16 +360,9 @@ function ExecutionPanel({ plan, execution, onExecute, onCancel, onResume, onRege
   const revision = execution.record.planRevisions.find((candidate) => candidate.id === execution.record.execution.activePlanRevisionId);
   const frames = revision?.frames ?? [];
   const completed = frames.filter((frame) => frame.status === "accepted").length;
-  const failedFrame = frames.find((frame) => frame.status === "failed");
-  const latestFailedAttempt = failedFrame
-    ? execution.record.attempts.find((attempt) => attempt.id === failedFrame.attemptIds[failedFrame.attemptIds.length - 1])
-    : null;
-  const retryable = Boolean(
-    failedFrame
-    && latestFailedAttempt?.status === "failed"
-    && latestFailedAttempt.retryable
-    && failedFrame.attemptIds.length < SEQUENCE_PRODUCT_LIMITS.maximumRetryAttemptsPerFrame,
-  );
+  const interrupted = execution.status === "error" && execution.record.execution.status === "running";
+  const stopped = execution.status === "partial" || execution.status === "cancelled";
+  const canRecover = interrupted || (stopped && Boolean(sequenceRecoveryAttempt(execution.record)));
   return (
     <section aria-label="Sequence execution" className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -373,14 +381,14 @@ function ExecutionPanel({ plan, execution, onExecute, onCancel, onResume, onRege
             <Square size={12} /> {execution.cancelRequested ? "Stopping after this frame" : "Cancel"}
           </button>
         ) : execution.status === "partial" || execution.status === "cancelled" ? (
-          <button type="button" className="inline-flex h-8 items-center gap-2 rounded-lg bg-accent px-3 text-[10px] font-extrabold text-white disabled:opacity-40" disabled={execution.status === "partial" && !retryable} onClick={onResume}>
+          <button type="button" className="inline-flex h-8 items-center gap-2 rounded-lg bg-accent px-3 text-[10px] font-extrabold text-white disabled:opacity-40" disabled={!canResumePaidSequence(execution.record)} onClick={onResume}>
             <RotateCcw size={12} /> {execution.status === "partial" ? "Retry failed frame" : "Resume"}
           </button>
         ) : null}
         {(execution.status === "partial" || execution.status === "cancelled") && frames.every((frame) => Boolean(frame.acceptedOutputId)) ? (
           <button type="button" className="inline-flex h-8 items-center rounded-lg border border-white/[0.1] px-3 text-[10px] font-extrabold text-white/68" onClick={onKeepPrevious}>Keep previous images</button>
         ) : null}
-        {((execution.status === "error" && execution.record.execution.status === "running") || (execution.status === "partial" && !retryable)) ? (
+        {canRecover ? (
           <button type="button" className="inline-flex h-8 items-center rounded-lg border border-white/[0.1] px-3 text-[10px] font-extrabold text-white/68" onClick={onRecover}>Recover interrupted run</button>
         ) : null}
       </div>

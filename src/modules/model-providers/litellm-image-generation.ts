@@ -1,7 +1,7 @@
 import { createModelGatewayError } from "./errors";
 import { getImageModelAdapter } from "./image-adapters";
 import {
-  resolveImageModelCapabilities,
+  getImageModelCapabilities,
   validateImageGenerationIntent,
   type ImageGenerationIntent,
 } from "./image-capabilities";
@@ -45,11 +45,11 @@ type GenerateLiteLlmImageInput = {
   transformRequestBody?: (body: Record<string, unknown>) => Record<string, unknown>;
 };
 
-function getOpenAiImageWarnings(settings: LiteLlmImageGenerationSettings) {
+function getOpenAiImageWarnings(settings: LiteLlmImageGenerationSettings, label: string) {
   const warnings: string[] = [];
-  if (settings.thinking !== "balanced") warnings.push("GPT Image 2 uses provider-managed image reasoning; the selected thinking level was not sent.");
-  if (settings.aspectRatio !== "auto") warnings.push("GPT Image 2 used automatic output dimensions; the selected aspect ratio was not sent.");
-  if (settings.imageSize !== "1K" && settings.imageSize !== "source-aligned") warnings.push("GPT Image 2 used automatic output dimensions; the selected image size was not sent.");
+  if (settings.thinking !== "balanced") warnings.push(`${label} uses provider-managed image reasoning; the selected thinking level was not sent.`);
+  if (settings.aspectRatio !== "auto") warnings.push(`${label} used automatic output dimensions; the selected aspect ratio was not sent.`);
+  if (settings.imageSize !== "1K" && settings.imageSize !== "source-aligned") warnings.push(`${label} used automatic output dimensions; the selected image size was not sent.`);
   return warnings;
 }
 
@@ -70,13 +70,15 @@ function createIntent(input: GenerateLiteLlmImageInput, provider: "gemini" | "op
 }
 
 export async function generateLiteLlmImage(input: GenerateLiteLlmImageInput): Promise<LiteLlmImageGenerationResult> {
-  const capability =
-    resolveImageModelCapabilities(input.intent?.modelAlias ?? "") ??
-    resolveImageModelCapabilities(input.model ?? "") ??
-    resolveImageModelCapabilities(input.settings.legacyModel) ??
-    resolveImageModelCapabilities(input.modelAlias);
+  // A deployment can share its base model ID with a different provider.
+  // Only the selected alias identifies the intended credentials and adapter.
+  const capability = getImageModelCapabilities(input.modelAlias);
   const context = { provider: input.provider, model: input.model, modelAlias: input.modelAlias };
   if (!capability) throw createModelGatewayError("Unknown image model adapter.", context, "provider_error");
+  if ((input.provider && input.provider !== capability.provider)
+    || (input.intent && input.intent.modelAlias !== input.modelAlias)) {
+    throw createModelGatewayError("The image model changed. Review the selection and try again.", context, "provider_error");
+  }
   const adapter = getImageModelAdapter(capability.modelAlias);
   if (!adapter) throw createModelGatewayError("Unknown image model adapter.", context, "provider_error");
 
@@ -88,7 +90,7 @@ export async function generateLiteLlmImage(input: GenerateLiteLlmImageInput): Pr
   const request = adapter.buildRequest(intent, { taskLabel: input.taskLabel, legacySettings: input.settings });
   if (request.transport === "multipart") {
     throw createModelGatewayError(
-      capability.model === "gpt-image-2" ? "GPT Image 2 reference editing is not available." : "Image reference and mask editing is not available.",
+      `${capability.displayLabel} reference editing is not available.`,
       context,
       "provider_error",
     );
@@ -114,7 +116,7 @@ export async function generateLiteLlmImage(input: GenerateLiteLlmImageInput): Pr
 
   return {
     ...normalized,
-    warnings: capability.provider !== "gemini" && !input.intent ? getOpenAiImageWarnings(input.settings) : [],
+    warnings: capability.provider !== "gemini" && !input.intent ? getOpenAiImageWarnings(input.settings, capability.displayLabel) : [],
     requestId: response.requestId,
     callId: response.callId,
     usage: response.usage,

@@ -12,22 +12,34 @@ describe("generate model helpers", () => {
   it("preserves current model IDs, labels, and reference image limits", () => {
     expect(imageModelIds).toEqual([
       "gemini-3.1-flash-image-preview",
+      "gemini-nano-banana-3",
+      "gemini-nano-banana-2.1",
       "gemini-3-pro-image-preview",
       "gemini-2.5-flash-image",
+      "gpt-image-2.6-flare",
+      "gpt-image-2.6-sunburst",
       "gpt-image-2",
       "azure-gpt-image-2",
     ]);
     expect(modelLabels).toEqual({
       "gemini-3.1-flash-image-preview": "Nano Banana 2",
+      "gemini-nano-banana-3": "Nano Banana 3",
+      "gemini-nano-banana-2.1": "Nano Banana 2.1",
       "gemini-3-pro-image-preview": "Nano Banana Pro",
       "gemini-2.5-flash-image": "Nano Banana",
+      "gpt-image-2.6-flare": "GPT Image 2.6 Flare",
+      "gpt-image-2.6-sunburst": "GPT Image 2.6 Sunburst",
       "gpt-image-2": "GPT Image 2",
-      "azure-gpt-image-2": "Azure GPT Image 2",
+      "azure-gpt-image-2": "Azure OpenAI image deployment",
     });
     expect(referenceImageLimits).toEqual({
       "gemini-3.1-flash-image-preview": 14,
+      "gemini-nano-banana-3": 14,
+      "gemini-nano-banana-2.1": 14,
       "gemini-3-pro-image-preview": 14,
       "gemini-2.5-flash-image": 3,
+      "gpt-image-2.6-flare": 0,
+      "gpt-image-2.6-sunburst": 0,
       "gpt-image-2": 0,
       "azure-gpt-image-2": 0,
     });

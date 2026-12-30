@@ -159,14 +159,18 @@ export const AZURE_OPENAI_GPT_IMAGE_2_MODEL_ALIAS = "kavero-image-azure-gpt-imag
 export const DEFAULT_IMAGE_MODEL_LEGACY_ID = "gemini-3.1-flash-image-preview";
 
 export const imageModelCapabilities = [
-  {
-    modelAlias: "kavero-image-generation-default",
+  ...([
+    ["kavero-image-generation-default", "gemini-3.1-flash-image", DEFAULT_IMAGE_MODEL_LEGACY_ID, "Nano Banana 2", "NB2"],
+    ["kavero-image-nano-banana-3", "gemini-nano-banana-3", "gemini-nano-banana-3", "Nano Banana 3", "NB3"],
+    ["kavero-image-nano-banana-2-1", "gemini-nano-banana-2.1", "gemini-nano-banana-2.1", "Nano Banana 2.1", "NB2.1"],
+  ] as const).map(([modelAlias, model, legacyModelId, displayLabel, badge]) => ({
+    modelAlias,
     provider: "gemini",
-    model: DEFAULT_IMAGE_MODEL_LEGACY_ID,
-    legacyModelId: DEFAULT_IMAGE_MODEL_LEGACY_ID,
-    displayLabel: "Nano Banana 2",
-    description: "Default image model for fast, high-efficiency generation and editing.",
-    badge: "NB2",
+    model,
+    legacyModelId,
+    displayLabel,
+    description: "Gemini image generation with up to 14 reference images.",
+    badge,
     selectable: true,
     supportsTextToImage: true,
     supportsReferenceEditing: true,
@@ -185,11 +189,11 @@ export const imageModelCapabilities = [
     featureAspectRatios: { "standalone-generate": GEMINI_ASPECT_RATIOS, "canvas-generation": CANVAS_GEMINI_ASPECT_RATIOS, "auto-segment-isolation": ["auto"] },
     fixedResolutionWarning: null,
     runtime: { adapter: "gemini-images", directTransport: "gemini-generate-content", gatewayTransport: "litellm-chat", responseNormalizer: "gemini-content" },
-  },
+  } as const)),
   {
     modelAlias: GEMINI_PRO_IMAGE_MODEL_ALIAS,
     provider: "gemini",
-    model: "gemini-3-pro-image-preview",
+    model: "gemini-3-pro-image",
     legacyModelId: "gemini-3-pro-image-preview",
     displayLabel: "Nano Banana Pro",
     description: "Higher-end image model for complex layouts and precise text rendering.",
@@ -240,12 +244,16 @@ export const imageModelCapabilities = [
     fixedResolutionWarning: "Gemini 2.5 Flash Image ignores imageSize and generates at its fixed model resolution.",
     runtime: { adapter: "gemini-images", directTransport: "gemini-generate-content", gatewayTransport: "litellm-chat", responseNormalizer: "gemini-content" },
   },
-  {
-    modelAlias: OPENAI_GPT_IMAGE_2_MODEL_ALIAS,
+  ...([
+    ["kavero-image-openai-gpt-image-2-6-flare", "gpt-image-2.6-flare", "GPT Image 2.6 Flare"],
+    ["kavero-image-openai-gpt-image-2-6-sunburst", "gpt-image-2.6-sunburst", "GPT Image 2.6 Sunburst"],
+    [OPENAI_GPT_IMAGE_2_MODEL_ALIAS, "gpt-image-2", "GPT Image 2"],
+  ] as const).map(([modelAlias, model, displayLabel]) => ({
+    modelAlias,
     provider: "openai",
-    model: "gpt-image-2",
-    legacyModelId: "gpt-image-2",
-    displayLabel: "GPT Image 2",
+    model,
+    legacyModelId: model,
+    displayLabel,
     description: "OpenAI text-to-image generation with provider-native quality and output sizes.",
     badge: "GPT",
     selectable: true,
@@ -273,13 +281,13 @@ export const imageModelCapabilities = [
     featureAspectRatios: { "standalone-generate": ["auto", "1:1", "3:2", "2:3"], "canvas-generation": ["auto", "1:1", "3:2", "2:3"], "auto-segment-isolation": [] },
     fixedResolutionWarning: null,
     runtime: { adapter: "openai-images", directTransport: null, gatewayTransport: "openai-generations", responseNormalizer: "openai-images" },
-  },
+  } as const)),
   {
     modelAlias: AZURE_OPENAI_GPT_IMAGE_2_MODEL_ALIAS,
     provider: "azure-openai",
     model: "gpt-image-2",
     legacyModelId: "azure-gpt-image-2",
-    displayLabel: "Azure GPT Image 2",
+    displayLabel: "Azure OpenAI image deployment",
     description: "Azure OpenAI text-to-image generation through an independently configured image deployment.",
     badge: "AZ",
     selectable: true,
@@ -320,8 +328,24 @@ export function getImageModelCapabilities(modelAlias: string): ImageModelCapabil
   return imageModelCapabilities.find((entry) => entry.modelAlias === modelAlias) ?? null;
 }
 
+export function matchSelectedImageModel(
+  selectedAlias: string,
+  request: { modelAlias: string; model: string },
+): ImageModelCapabilities | null {
+  if (request.modelAlias !== selectedAlias) return null;
+  const selected = getImageModelCapabilities(selectedAlias);
+  return selected?.legacyModelId === request.model ? selected : null;
+}
+
 export function getImageModelCapabilitiesByLegacyModel(model: string): ImageModelCapabilities | null {
   return imageModelCapabilities.find((entry) => entry.legacyModelId === model) ?? null;
+}
+
+// Saved drafts and history keep their original IDs. Only send current IDs to Google.
+export function getDirectGeminiImageModel(savedId: string): string {
+  const capability = getImageModelCapabilitiesByLegacyModel(savedId);
+  if (capability?.provider !== "gemini") throw new Error("Unknown Gemini image model.");
+  return capability.model;
 }
 
 export function resolveImageModelCapabilities(modelOrAlias: string): ImageModelCapabilities | null {

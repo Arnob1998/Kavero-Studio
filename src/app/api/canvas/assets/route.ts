@@ -1,3 +1,4 @@
+import { userStorageProvider } from "@/modules/storage/preference";
 import { persistUploadMetadata } from "@/modules/storage/persist-upload-metadata";
 import { googleDriveFailure } from "@/lib/google-drive-errors";
 import { NextResponse } from "next/server";
@@ -30,10 +31,6 @@ export const runtime = "nodejs";
 
 const allowedImageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 const maxBulkDeleteAssets = 200;
-type CanvasAssetStorageProviderSelection =
-  | { providerId: "google-drive"; invalidProviderId?: string }
-  | { providerId: "kavero-managed"; invalidProviderId?: undefined };
-
 export async function GET(request?: Request) {
   const user = await getCanvasUser(request);
   if (!user) return jsonError("Unauthorized", 401);
@@ -62,7 +59,7 @@ export async function GET(request?: Request) {
 }
 
 export async function POST(request: Request) {
-  const user = await getCanvasUser();
+  const user = await getCanvasUser(request);
   if (!user) return jsonError("Unauthorized", 401);
   const access = await requireCanvasAccess(user.id);
   if (access.response) return access.response;
@@ -78,14 +75,13 @@ export async function POST(request: Request) {
     return jsonError("Canvas uploads must be 10MB or smaller.", 400);
   }
 
-  const selection = getCanvasAssetStorageProviderFromEnv();
-  if (selection.invalidProviderId) {
-    console.warn(
-      `Ignoring invalid KAVERO_STORAGE_PROVIDER value "${selection.invalidProviderId}". Falling back to Google Drive canvas asset storage.`,
-    );
+  const providerId = userStorageProvider(user);
+  if (providerId === "unavailable") return jsonError("Storage is unavailable.", 503);
+  if (providerId !== "kavero-managed" && providerId !== "google-drive") {
+    console.warn("Ignoring invalid KAVERO_STORAGE_PROVIDER value. Falling back to Google Drive canvas asset storage.");
   }
 
-  if (selection.providerId === "kavero-managed") {
+  if (providerId === "kavero-managed") {
     return uploadManagedCanvasAsset({
       admin,
       userId: user.id,
@@ -216,21 +212,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "The save could not be confirmed. The uploaded file was retained. Check your library before uploading again.", recovery: { assetId } }, { status: 503 });
   }
   return NextResponse.json({ asset: result.row });
-}
-
-function getCanvasAssetStorageProviderFromEnv(
-  env: Record<string, string | undefined> = process.env as Record<string, string | undefined>,
-): CanvasAssetStorageProviderSelection {
-  const rawProviderId = env.KAVERO_STORAGE_PROVIDER?.trim();
-  if (!rawProviderId || rawProviderId === "google-drive") {
-    return { providerId: "google-drive" };
-  }
-
-  if (rawProviderId === "kavero-managed") {
-    return { providerId: "kavero-managed" };
-  }
-
-  return { providerId: "google-drive", invalidProviderId: rawProviderId };
 }
 
 async function uploadManagedCanvasAsset({

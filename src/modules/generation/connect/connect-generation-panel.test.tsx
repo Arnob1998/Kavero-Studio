@@ -72,3 +72,47 @@ it("retries saving independently while retaining download and original attributi
   return reply({error:"preview unavailable"},503);
  }));mount();await screen.findByRole("link",{name:"Download PNG"});fireEvent.click(screen.getByRole("button",{name:"Save to Gallery"}));await screen.findByRole("button",{name:"Retry saving"});expect(screen.getByRole("link",{name:"Download PNG"})).toHaveAttribute("href",`/api/connect/results/${id}`);fireEvent.click(screen.getByRole("button",{name:"Retry saving"}));await screen.findByText("Saved to Gallery.");expect(saves).toBe(2);expect(creates).toHaveLength(0);
 });
+
+it.each([
+ ["model replacement", {...pc,capability:{...pc.capability,bindingHash:"f".repeat(64)}}],
+ ["offline", {...pc,status:"offline"}],
+ ["revoked", {...pc,status:"revoked"}],
+ ["different computer", {...pc,id:key}],
+ ["busy", {...pc,status:"busy"}],
+])("requires a fresh choice after %s during submission",async(_reason,replacement)=>{
+ mount();await select();
+ vi.mocked(fetch).mockResolvedValueOnce(Response.json({...snapshot,computers:[replacement]}));
+ fireEvent.click(screen.getByRole("button",{name:"Create image"}));
+ expect(await screen.findByText(/Choose a ready computer again/)).toBeVisible();
+ expect(screen.getByRole("combobox")).toHaveValue("");
+ expect(screen.getByRole("textbox")).toHaveValue("A vase");
+ expect(screen.getByRole("button",{name:"Create image"})).toBeDisabled();
+ expect(localStorage.getItem(storageKey())).toBeNull();
+ expect(creates).toHaveLength(0);
+});
+
+it("keeps identical names distinct and targets the chosen PC after reordering",async()=>{
+ const other={...pc,id:key,hardware:{ramMiB:32768,gpus:[{label:"RTX 4090",vramMiB:24576}]}};
+ const offline={...pc,id,status:"offline",name:"Laptop"};
+ vi.mocked(fetch).mockResolvedValueOnce(Response.json({...snapshot,computers:[pc,other,offline]}))
+  .mockResolvedValueOnce(Response.json({...snapshot,computers:[offline,other,pc]}));
+ mount();
+ expect(await screen.findByText("2 of 3 computers ready")).toBeVisible();
+ expect(screen.getByRole("option",{name:/Laptop/})).toBeDisabled();
+ expect(screen.getByRole("option",{name:/222222/})).toHaveValue(device);
+ expect(screen.getByRole("option",{name:/333333/})).toHaveValue(key);
+ fireEvent.change(screen.getByRole("combobox"),{target:{value:key}});
+ expect(screen.getByText(/24 GB VRAM/)).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"Create image"}));
+ await waitFor(()=>expect(creates).toHaveLength(1));
+ expect(creates[0]).toMatchObject({deviceId:key});
+});
+
+it("clears the destination when starting over after a refused job", async()=>{
+ vi.stubGlobal("fetch",vi.fn((url:string)=>url.endsWith("computers")?reply(snapshot):reply({error:"binding-unavailable"},409)));
+ mount();await select();
+ fireEvent.click(screen.getByRole("button",{name:"Create image"}));
+ fireEvent.click(await screen.findByRole("button",{name:"New image"}));
+ expect(await screen.findByRole("combobox")).toHaveValue("");
+ expect(screen.getByRole("button",{name:"Create image"})).toBeDisabled();
+});

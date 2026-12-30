@@ -26,10 +26,10 @@ export type SettingsCopy = {
   };
 };
 
-export function getSettingsCopy(profile?: string | null): SettingsCopy {
+export function getSettingsCopy(profile?: string | null, managed?: boolean): SettingsCopy {
   const deploymentProfile = resolveDeploymentProfile(profile);
 
-  if (isLocalFirstDeploymentProfile(deploymentProfile)) {
+  if (managed ?? isLocalFirstDeploymentProfile(deploymentProfile)) {
     return {
       deploymentProfile,
       overviewDescription:
@@ -40,18 +40,18 @@ export function getSettingsCopy(profile?: string | null): SettingsCopy {
       },
       storageQuickActionLabel: "Review storage",
       storagePageDescription:
-        "Review the managed Kavero storage path used by local-first generation, Gallery, and canvas workflows.",
+        "Review the managed Kavero storage path used by generation, Gallery, and canvas workflows.",
       storagePanel: {
         title: "Kavero storage",
         description:
-          "Local-first workflows save Kavero-owned files through the configured managed storage backend.",
+          "Your workspace saves files through the configured managed storage backend.",
         badge: "Managed",
         details: [
           { label: "Provider", value: "kavero-managed" },
-          { label: "Backend", value: "Local managed storage" },
-          { label: "Scope", value: "Single-node app storage" },
+          { label: "Backend", value: "Configured by your administrator" },
+          { label: "Scope", value: "Workspace storage" },
         ],
-        summaryTitle: "Local-first storage",
+        summaryTitle: "Managed storage",
         summaryDescription:
           "Generated images, Gallery history, and canvas assets use Kavero storage for core workflows. Google Drive is not required for this profile.",
       },

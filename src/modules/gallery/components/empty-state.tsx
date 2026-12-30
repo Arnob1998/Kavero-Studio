@@ -24,7 +24,7 @@ export function EmptyState({
         </h1>
         <p className="mb-6 mt-4 text-[14px] font-medium leading-6 text-white/52">{description}</p>
         <Button asChild className="h-11 rounded-xl bg-accent px-5 text-white hover:bg-accent-hover">
-          {actionHref.startsWith("/api/") ? (
+          {actionHref.startsWith("/api/") || actionHref.startsWith("/gallery") ? (
             <a href={actionHref}>{actionLabel}</a>
           ) : (
             <Link href={actionHref}>{actionLabel}</Link>

@@ -1,3 +1,5 @@
+import { ChatGPTOverview } from "@/modules/chatgpt/connection-panel";
+import { userStorageProvider } from "@/modules/storage/preference";
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
@@ -28,7 +30,9 @@ export default async function SettingsPage() {
   const displayName =
     user?.user_metadata?.full_name ?? user?.user_metadata?.name ?? user?.email ?? "Account";
   const avatarUrl = user?.user_metadata?.avatar_url ?? user?.user_metadata?.picture;
-  const settingsCopy = getSettingsCopy(getDeploymentProfile());
+  const profile = getDeploymentProfile();
+  const managed = userStorageProvider(user) === "kavero-managed";
+  const settingsCopy = getSettingsCopy(profile, managed);
 
   return (
     <SettingsShell
@@ -73,6 +77,7 @@ export default async function SettingsPage() {
               </div>
             </div>
           </div>
+        {profile === "local-first" && <ChatGPTOverview />}
         </SettingsPanel>
 
         <SettingsPanel>

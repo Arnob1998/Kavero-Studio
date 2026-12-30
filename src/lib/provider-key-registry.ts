@@ -142,24 +142,32 @@ export const azureOpenAiBaseModels = [
   "gpt-4o",
   "gpt-4.1",
   "gpt-5",
+  "gpt-6.3-astra",
+  "gpt-6.2-sol",
+  "gpt-6-luna",
   "gpt-5.6-sol",
   "gpt-5.6-terra",
   "gpt-5.6-luna",
 ] as const;
 export type AzureOpenAiBaseModel = (typeof azureOpenAiBaseModels)[number];
-export const azureOpenAiImageBaseModels = ["gpt-image-2"] as const;
+export const azureOpenAiImageBaseModels = ["gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst"] as const;
 export type AzureOpenAiImageBaseModel = (typeof azureOpenAiImageBaseModels)[number];
 
 const azureBaseModelLabels: Record<AzureOpenAiBaseModel, string> = {
   "gpt-4o": "GPT-4o family",
   "gpt-4.1": "GPT-4.1 family",
   "gpt-5": "GPT-5 family",
+  "gpt-6.3-astra": "GPT-6.3 Astra",
+  "gpt-6.2-sol": "GPT-6.2 Sol",
+  "gpt-6-luna": "GPT-6 Luna",
   "gpt-5.6-sol": "GPT-5.6 Sol",
   "gpt-5.6-terra": "GPT-5.6 Terra",
   "gpt-5.6-luna": "GPT-5.6 Luna",
 };
 const azureImageBaseModelLabels: Record<AzureOpenAiImageBaseModel, string> = {
   "gpt-image-2": "GPT Image 2",
+  "gpt-image-2.5-flare": "GPT Image 2.5 Flare",
+  "gpt-image-2.5-sunburst": "GPT Image 2.5 Sunburst",
 };
 
 export function getBrowserProviderKeyCatalog(): BrowserProviderKeyCatalogEntry[] {
@@ -268,11 +276,12 @@ const credentialSchemas = {
     .object({
       apiKey: apiKeySchema,
       apiBase: azureApiBaseSchema,
-      apiVersion: z.literal("2024-02-01"),
+      apiVersion: z.enum(["2024-02-01", "2025-04-01-preview"]),
       deploymentName: deploymentNameSchema,
       baseModel: azureImageBaseModelSchema,
     })
-    .strict(),
+    .strict()
+    .refine(({ apiVersion, baseModel }) => baseModel === "gpt-image-2" || apiVersion === "2025-04-01-preview"),
   "openai-compatible": z
     .object({ apiKey: apiKeySchema.optional(), apiBase: apiBaseSchema })
     .strict()

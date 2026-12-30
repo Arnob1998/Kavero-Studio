@@ -76,7 +76,7 @@ describe("/api/prompt-refiner", () => {
       createSupabaseClient({
         preferences: {
           modelProviders: {
-            chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+            chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
           },
         },
       }),
@@ -92,11 +92,11 @@ describe("/api/prompt-refiner", () => {
     expect(body).toMatchObject({
       status: "refined",
       refinedPrompt: "A refined product prompt.",
-      model: "kavero-chat-openai-gpt-5-6",
+      model: "kavero-chat-openai-gpt-5-6-sol",
       maxQuestions: 3,
     });
     expect(outboundBody).toMatchObject({
-      model: "kavero-chat-openai-gpt-5-6",
+      model: "kavero-chat-openai-gpt-5-6-sol",
       response_format: {
         type: "json_schema",
         json_schema: {

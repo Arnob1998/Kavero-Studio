@@ -1,0 +1,47 @@
+name: Architecture, types and Gallery recovery
+
+on:
+  pull_request:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gallery:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.11.1
+      - run: npm install --global pnpm@11.5.2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check:quality
+      - if: failure()
+        shell: pwsh
+        run: |
+          'Windows quality check failed. Inspect the first failed step, reproduce with `pnpm run check:quality` and rerun both jobs after the fix.' >> $env:GITHUB_STEP_SUMMARY
+
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.11.1
+      - run: npm install --global pnpm@11.5.2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check:database
+        id: checks
+      - if: failure() && steps.checks.outcome != 'failure'
+        run: echo 'Database setup failed. Restore the pinned toolchain and frozen dependencies before retrying.' >> "$GITHUB_STEP_SUMMARY"

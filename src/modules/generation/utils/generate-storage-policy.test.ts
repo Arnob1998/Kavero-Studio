@@ -5,6 +5,16 @@ import { ensureGenerateStorageReady } from "./generate-storage-policy";
 type WorkspaceMissingReasons = NonNullable<WorkspaceStatusResponse["workspace"]>["missing"];
 
 describe("generate storage policy", () => {
+  it.each([true, false])("uses managed readiness on hosted Studio (ready %s)", async ready => {
+    const loadDrivePreflight = vi.fn();
+    const openGateDialog = vi.fn(async () => false);
+    const status = workspaceStatus({ deploymentProfile: "cloud", storageReady: ready });
+    status.storage!.providerId = "kavero-managed";
+    expect(await ensureGenerateStorageReady({ workspaceStatus: status, loadDrivePreflight, openGateDialog })).toBe(ready);
+    expect(loadDrivePreflight).not.toHaveBeenCalled();
+    expect(openGateDialog).toHaveBeenCalledTimes(ready ? 0 : 1);
+  });
+
   it("uses Cloud Drive preflight when the deployment profile is missing", async () => {
     const loadDrivePreflight = vi.fn(async (): Promise<DrivePreflightResponse> => drivePreflight());
     const openGateDialog = vi.fn(async () => true);
@@ -45,7 +55,8 @@ describe("generate storage policy", () => {
         "Reconnect Google Drive to save generated history. You can still generate, but download images you want to keep.",
       confirmLabel: "Generate anyway",
       cancelLabel: "Reconnect first",
-      href: "/settings/storage",
+      cancelHref: "/settings/storage",
+      storageAction: "reconnect",
       variant: "warning",
       icon: "drive",
     });

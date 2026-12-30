@@ -1,3 +1,6 @@
+import { getModelCatalogEntry } from "../catalog";
+import { getChatControlCapabilities } from "../chat-request-policy";
+import { unavailableChatMessage } from "../preferences";
 import type { ModelGatewayCredentialSource } from "../types";
 import {
   resolveModelCredentials,
@@ -24,6 +27,7 @@ export function getResolvedChatPolicyModel(
 
 export type RuntimeCredentialFailure =
   | FailedCredentialResolution
+  | { ok: false; status: "error"; code: "unsupported-task"; message: string }
   | {
       ok: false;
       status: "error";
@@ -69,6 +73,27 @@ export function prepareLiteLlmRuntimeRequest(
       monitoringModel: string | null;
     }
   | RuntimeCredentialFailure {
+  if (resolution.slot === "chatOrchestration" && Array.isArray(body.messages)) {
+    const entry = getModelCatalogEntry(resolution.modelAlias);
+    const hasImages = body.messages.some((message) => Array.isArray(message?.content)
+      && message.content.some((part: { type?: string } | null) => part?.type === "image_url"));
+    const usesTools = Array.isArray(body.tools) && body.tools.length > 0;
+    if (entry && ((hasImages && !entry.capabilities.supportsMultimodalImageInput)
+      || (usesTools && !entry.capabilities.supportsTools))) {
+      const task = hasImages && !entry.capabilities.supportsMultimodalImageInput ? "image inputs" : "tool calls";
+      return { ok: false, status: "error", code: "unsupported-task", message: `${entry.displayLabel} cannot handle ${task}. Choose a compatible chat model.` };
+    }
+    const controls = getChatControlCapabilities({
+      model: getResolvedChatPolicyModel(resolution, entry?.model),
+      provider: entry?.provider,
+      usesTools,
+    });
+    if (!controls.temperature.supported) {
+      body = { ...body };
+      delete body.temperature;
+    }
+  }
+
   if (resolution.providerKeyId === "azure-openai") {
     const azure = buildAzureOpenAiLiteLlmRequest(body, resolution.credentials);
     if (!azure) {
@@ -156,6 +181,10 @@ export function createSafeRuntimeCredentialFailureResponse(
   featureLabel: string,
   failure: RuntimeCredentialFailure,
 ): Response {
+  if (failure.code === "unsupported-task") {
+    return Response.json({ error: failure.message, details: { code: failure.code } }, { status: 422 });
+  }
+
   if (failure.code === "credential-load-failed") {
     return Response.json(
       {
@@ -164,6 +193,11 @@ export function createSafeRuntimeCredentialFailureResponse(
       },
       { status: 500 },
     );
+  }
+
+  if (failure.code === "unknown-alias") {
+    const message = unavailableChatMessage(failure.modelAlias);
+    if (message) return Response.json({ error: message, details: { code: "model-unavailable" } }, { status: 409 });
   }
 
   if (failure.code === "unknown-alias" || failure.code === "wrong-slot") {

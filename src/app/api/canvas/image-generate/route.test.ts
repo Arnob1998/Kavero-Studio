@@ -1,3 +1,6 @@
+// @ts-expect-error Native PNG fixture has no declarations.
+import { pngFixture } from "../../../../../scripts/local-generation/png-fixture.mjs";
+import * as evidence from "@/modules/model-providers/server/operation-evidence";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_IMAGE_GENERATION_MODEL_ALIAS } from "@/modules/model-providers";
 
@@ -34,7 +37,21 @@ import { POST } from "./route";
 
 type FetchMock = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+// Exercise the existing adapter cases with their prerequisite verification satisfied.
+beforeEach(() => {
+  const checked = vi.spyOn(evidence, "requireEvidence").mockReturnValue(null);
+  return () => checked.mockRestore();
+});
+
 describe("canvas image generation API", () => {
+  it("blocks unverified image operations before Canvas provider traffic", async () => {
+    vi.mocked(evidence.requireEvidence).mockRestore();
+    const response = await POST(request(validBody()));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({code:"verification-required"});
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+  });
+
   let consoleInfoSpy: ReturnType<typeof vi.spyOn>;
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
 
@@ -47,7 +64,7 @@ describe("canvas image generation API", () => {
     mocks.getCanvasAdmin.mockReturnValue(adminWithPreferences({}));
     mocks.getUserProviderApiKey.mockResolvedValue("gemini-key");
     mocks.getUserProviderCredentials.mockResolvedValue(null);
-    mocks.generateContent.mockResolvedValue(geminiImageResponse("DIRECT"));
+    mocks.generateContent.mockResolvedValue(geminiImageResponse(png));
     vi.stubGlobal("fetch", vi.fn<FetchMock>());
     consoleInfoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
     consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -62,7 +79,7 @@ describe("canvas image generation API", () => {
 
   it("uses the selected image-generation alias through LiteLLM when the gateway is configured", async () => {
     configureGateway();
-    vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => gatewayResponse("GATEWAY")));
+    vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => gatewayResponse(png)));
 
     const response = await POST(request(validBody({ count: 4 })));
     const body = await response.json();
@@ -100,7 +117,7 @@ describe("canvas image generation API", () => {
   it("injects trusted BYOK credentials, strips reserved fields, and does not persist history", async () => {
     configureGateway();
     mocks.getUserProviderCredentials.mockResolvedValueOnce({ apiKey: "canvas-user-key-0123456789" });
-    vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => gatewayResponse("BYOK")));
+    vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => gatewayResponse(png)));
 
     const response = await POST(request(validBody({
       api_key: "browser-key",
@@ -136,7 +153,7 @@ describe("canvas image generation API", () => {
   it("uses env-only without loading or injecting user credentials", async () => {
     configureGateway();
     vi.stubEnv("KAVERO_MODEL_GATEWAY_CREDENTIAL_MODE", "env-only");
-    vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => gatewayResponse("ENV")));
+    vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => gatewayResponse(png)));
 
     const response = await POST(request(validBody()));
     const outbound = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
@@ -167,7 +184,7 @@ describe("canvas image generation API", () => {
   ])("falls back to the default image alias when the stored preference is %s", async (_label, preferences) => {
     configureGateway();
     mocks.getCanvasAdmin.mockReturnValue(adminWithPreferences(preferences));
-    vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => gatewayResponse("FALLBACK")));
+    vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => gatewayResponse(png)));
 
     const response = await POST(request(validBody()));
     const outboundBody = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
@@ -186,7 +203,7 @@ describe("canvas image generation API", () => {
     } }));
     mocks.getUserProviderCredentials.mockResolvedValue({ apiKey: "canvas-openai-key-0123456789" });
     vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => new Response(JSON.stringify({
-      data: [{ b64_json: "R0lGODlhAQABAIAAAAUEBA==" }],
+      data: [{ b64_json: png }],
     }), { headers: { "Content-Type": "application/json" } })));
 
     const response = await POST(request(validBody({
@@ -212,6 +229,38 @@ describe("canvas image generation API", () => {
     expect(body.images).toHaveLength(4);
   });
 
+  it.each([false, true])("keeps only decodable Canvas variants (gateway=%s)", async gateway => {
+    const invalid = png.slice(0, 48);
+    if (gateway) {
+      configureGateway();
+      vi.stubGlobal("fetch", vi.fn<FetchMock>()
+        .mockResolvedValueOnce(gatewayResponse(invalid))
+        .mockImplementation(async () => gatewayResponse(png)));
+    } else {
+      mocks.generateContent.mockResolvedValueOnce(geminiImageResponse(invalid));
+    }
+    const response = await POST(request(validBody()));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.images.map((image: { variant: number }) => image.variant)).toEqual([2, 3, 4]);
+    expect(body.warnings.length).toBeGreaterThan(0);
+    expect(gateway ? fetch : mocks.generateContent).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([false, true])("blocks a different Gemini model behind the Canvas selection (gateway=%s)", async gateway => {
+    if (gateway) configureGateway();
+    else vi.stubEnv("KAVERO_MODEL_GATEWAY", "");
+    const response = await POST(request(validBody({
+      modelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS, model: "gemini-3-pro-image-preview", count: 4,
+    })));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      details: { code: "model-selection-stale", selectedModelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS },
+    });
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("returns a structured stale-selection conflict before canvas upstream traffic", async () => {
     configureGateway();
     mocks.getCanvasAdmin.mockReturnValue(adminWithPreferences({ modelProviders: {
@@ -231,7 +280,7 @@ describe("canvas image generation API", () => {
   it("generates Azure GPT Image 2 canvas candidates through the independent image slot", async () => {
     configureGateway();
     mocks.getCanvasAdmin.mockReturnValue(adminWithPreferences({ modelProviders: {
-      chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6",
+      chatOrchestrationModelAlias: "kavero-chat-openai-gpt-5-6-sol",
       imageGenerationModelAlias: "kavero-image-azure-gpt-image-2",
     } }));
     const credentials = {
@@ -243,7 +292,7 @@ describe("canvas image generation API", () => {
     };
     mocks.getUserProviderCredentials.mockResolvedValue(credentials);
     vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => new Response(JSON.stringify({
-      data: [{ b64_json: "R0lGODlhAQABAIAAAAUEBA==" }],
+      data: [{ b64_json: png }],
     }), { headers: { "Content-Type": "application/json" } })));
 
     const response = await POST(request(validBody({
@@ -266,7 +315,7 @@ describe("canvas image generation API", () => {
         api_version: "2024-02-01",
       } }] },
     });
-    expect(body).toMatchObject({ model: "kavero-image-azure-gpt-image-2", modelLabel: "Azure GPT Image 2" });
+    expect(body).toMatchObject({ model: "kavero-image-azure-gpt-image-2", modelLabel: "Azure OpenAI image deployment" });
     expect(body.images).toHaveLength(4);
   });
 
@@ -376,7 +425,7 @@ describe("canvas image generation API", () => {
 
   it("preserves transparent-background prompt shaping and warning in gateway mode", async () => {
     configureGateway();
-    vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => gatewayResponse("TRANSPARENT")));
+    vi.stubGlobal("fetch", vi.fn<FetchMock>(async () => gatewayResponse(png)));
 
     const response = await POST(
       request(
@@ -434,10 +483,10 @@ describe("canvas image generation API", () => {
     configureGateway();
     const fetchImpl = vi
       .fn<FetchMock>()
-      .mockResolvedValueOnce(gatewayResponse("A"))
-      .mockResolvedValueOnce(gatewayResponse("B"))
+      .mockResolvedValueOnce(gatewayResponse(png))
+      .mockResolvedValueOnce(gatewayResponse(png))
       .mockRejectedValueOnce(new Error("network down"))
-      .mockResolvedValueOnce(gatewayResponse("C"));
+      .mockResolvedValueOnce(gatewayResponse(png));
     vi.stubGlobal("fetch", fetchImpl);
 
     const response = await POST(request(validBody({ count: 4 })));
@@ -531,6 +580,8 @@ function request(body: Record<string, unknown>) {
     body: JSON.stringify(body),
   });
 }
+
+const png = pngFixture({ width: 8, height: 8 }).toString("base64") as string;
 
 function geminiImageResponse(data: string) {
   return {

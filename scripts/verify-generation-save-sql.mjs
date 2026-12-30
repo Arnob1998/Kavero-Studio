@@ -3,6 +3,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
+const duplicateDispatch = process.argv[2] === "--duplicate-dispatch";
+assert(process.argv.length === 2 || (duplicateDispatch && process.argv.length === 3), "Unknown option");
 const name = "kavero-save-contract-" + randomUUID().slice(0,8);
 const owner = randomUUID(), other = randomUUID();
 let created = false, checks = 0;
@@ -57,6 +59,21 @@ try {
   const schema=readFileSync("supabase/schema.sql","utf8");
   function table(name){const marker="create table if not exists public."+name+" (";const start=schema.indexOf(marker);assert(start>=0);return schema.slice(start,schema.indexOf(";",start)+1);}
   sql(`create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key);insert into auth.users values('${owner}'),('${other}');`+table("generation_runs")+table("generated_images"));
+  const verification = readFileSync("supabase/migrations/202612270002_model_verifications.sql","utf8");
+  sql(verification); sql(verification);
+  for (const role of ["anon","authenticated"]) {
+    check(sql(`select has_table_privilege('${role}','public.model_verifications','select,insert,update,delete')`),"f");
+  }
+  const quote=randomUUID();
+  sql(`set role service_role;insert into public.model_verifications(owner_id,scope_hash,confirmation,expires_at,estimate_usd)
+       values ('${owner}','scope','${quote}',now()+interval '5 minutes',0.07);`);
+  const consume = (user,price) => sql(`set role service_role;update public.model_verifications set confirmation=null
+    where owner_id='${user}' and scope_hash='scope' and estimate_usd=${price}
+    and confirmation='${quote}' and expires_at>now() returning owner_id;`);
+  check(consume(other,0.07),"");
+  check(consume(owner,0.08),"");
+  check(consume(owner,0.07),owner);
+  check(consume(owner,0.07),"");
   const migration=readFileSync("supabase/migrations/202612130001_generation_save_contract.sql","utf8");
   sql(migration);sql(migration);sql(readFileSync("supabase/migrations/202612130002_generation_save_variants.sql","utf8"));check(sql("select count(*) from public.generation_save_batches"),"0");
   const multiOutput=fixture("kavero-managed",2);multiOutput.outputs[1].variant=1;
@@ -176,10 +193,22 @@ try {
   const foreignSub={...sub,owner:other,id:randomUUID(),runner:randomUUID()};check(readSub(foreignSub).owner_id,other);
   rejects(dispatch(foreignSub,1,randomUUID()).replace(foreignSub.id,sub.id),/not-owned/);
   rejects(dispatch(duplicate,1,randomUUID()),/not-owned/);
+  if (duplicateDispatch) {
+    // Only the disposable database receives a claim function that lets both workers win.
+    const guard = "if receipt.state='queued' then";
+    assert.equal(submissionMigration.split(guard).length, 2, "Expected one dispatch guard");
+    sql(submissionMigration.replace(guard, "if receipt.state in ('queued','dispatched') then"));
+  }
   const dispatchA=randomUUID(),dispatchB=randomUUID();
   const contenders=await Promise.all([connection(`set role service_role;select row_to_json(s) from (${dispatch(sub,1,dispatchA)}) s;`),connection(`set role service_role;select row_to_json(s) from (${dispatch(sub,1,dispatchB)}) s;`)]);
-  const winningToken=JSON.parse(contenders[0]).dispatch_token;
-  check(JSON.parse(contenders[1]).dispatch_token,winningToken);
+  const claimsForVariant = contenders.map(value => JSON.parse(value));
+  const tokens = [dispatchA, dispatchB];
+  const winners = claimsForVariant.filter((row, index) =>
+    row.state === "dispatched" && row.dispatch_token === tokens[index]);
+  assert.equal(winners.length, 1, "Exactly one worker must own the generation dispatch");
+  checks++;
+  const winningToken=claimsForVariant[0].dispatch_token;
+  check(claimsForVariant[1].dispatch_token,winningToken);
   check(dispatchRow(sub,1,randomUUID()).dispatch_token,winningToken);
   markRow(sub,1,winningToken,"unknown");check(dispatchRow(sub,1,randomUUID()).state,"unknown");
   // Received output can be confirmed by its original worker after an uncertain receipt.
@@ -215,5 +244,56 @@ try {
   sql(`delete from auth.users where id='${other}';`);
   check(sql(`select count(*) from public.generation_submissions where owner_id='${other}'`),"0");
   check(sql(`select count(*) from public.generation_submission_variants where owner_id='${other}'`),"0");
-  console.log(`PASS ${checks} isolated save/submission SQL checks, including real dispatch races, immutable receipts, atomic publication, ownership and deletion tombstones.`);
+  // R2. Race independent transactions on the actual Gallery link triggers.
+  sql(`create table public.canvas_designs(id uuid primary key default gen_random_uuid(),user_id uuid references auth.users on delete cascade,canvas_json text);
+      create table public.canvas_pages(like public.canvas_designs including all);`);
+  for (const migration of ["202612220001_canvas_gallery_links","202612220002_generation_jobs","202612220003_generation_worker_health"]) {
+    sql(readFileSync("supabase/migrations/"+migration+".sql","utf8"));
+  }
+  const owner2=randomUUID(); sql(`insert into auth.users values('${owner2}')`);
+  const publish = () => {
+    const item = fixture();
+    register(item);
+    checkpoint(item,0,ready(item),"finish");
+    return item;
+  };
+  const scene = (item, table, user=owner) => `insert into public.${table}(user_id,canvas_json) values('${user}','{"src":"/api/gallery/images/${item.outputs[0].id}/content"}')`;
+  const remove = (item, whole) => `select count(*) from public.tombstone_generation_save('${owner}','${item.batch}',${whole ? "null" : literal(item.outputs[0].id)})`;
+  async function raceLink(winner, loser, conflict) {
+    let start;
+    const signal = new Promise(resolve => { start = resolve; });
+    const first = connection(`begin;${winner}; select 'locked'; select pg_sleep(0.45);commit;`,start);
+    await Promise.race([signal,first]);
+    await Promise.all([first,assert.rejects(connection(loser),conflict)]);
+    checks++;
+  }
+  for (const [table, whole] of [["canvas_designs",false],["canvas_pages",true]]) {
+    const kept = publish(), removed = publish();
+    rejects(scene(kept,table,owner2),/canvas-gallery-source-unavailable/);
+    await raceLink(scene(kept,table),remove(kept,whole),/gallery-image-used-in-canvas/);
+    check(state(kept),"saved");
+    await raceLink(remove(removed,whole),scene(removed,table),/canvas-gallery-source-unavailable/);
+    sql(remove(removed,whole)); // Interrupted cleanup is idempotent.
+    check(state(removed),"deleted");
+    rejects(scene(removed,table),/canvas-gallery-source-unavailable/);
+    check(sql(`select count(*) from public.${table} where user_id='${owner}'`),"1");
+  }
+  const departing=randomUUID(), neighbor=randomUUID();
+  sql(`insert into auth.users values('${departing}'),('${neighbor}');
+       insert into generation_worker_health values(true,now()) on conflict(singleton) do update set last_seen=now();`);
+  const enqueue = user => `select public.enqueue_generation_job('${user}','request','hash','fixture','{}')`;
+  sql(enqueue(departing));sql(enqueue(neighbor));
+  const inflight=fixture("google-drive",1,departing);
+  register(inflight);
+  const lease=ready(inflight);
+  sql(`delete from auth.users where id='${departing}'`);
+  for (const table of ["generation_jobs","generation_save_batches","generation_save_outputs"]) {
+    check(sql(`select count(*) from ${table} where owner_id='${departing}'`),"0");
+  }
+  rejects(registration(inflight),/foreign key|not-found|owner/i);
+  rejects(enqueue(departing),/foreign key|not-found|owner/i);
+  rejects(checkpointSQL(inflight,0,lease,"finish"),/not-found|lease|deleted/i);
+  check(sql(`select count(*) from generation_jobs where owner_id='${neighbor}' and state='queued'`),"1");
+  check(sql(`select count(*) from generated_images where user_id='${departing}'`),"0");
+  console.log(`PASS ${checks} isolated save/submission SQL checks, including real dispatch races, immutable receipts, atomic publication, Canvas link races, owner removal and late save rejection.`);
 } finally {if(created)docker(["rm","-f",name]);}

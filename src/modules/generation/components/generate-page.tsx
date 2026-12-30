@@ -1,18 +1,21 @@
 "use client";
+import { useModeField } from "./use-mode-field";
+import { StorageButton } from "@/modules/storage/components/storage-dialog";
 import { useLibraryOwner } from "@/modules/shared/library-query-boundary";
 import { invalidateLibrary, isLibraryOwner } from "@/modules/shared/library-query-cache";
 import { GenerationSaveControls } from "./generation-save-controls";
+import { GenerationQueue, useGenerationQueue } from "./generation-queue";
 import { useGenerationSubmissions } from "./use-generation-submissions";
 import { SubmissionRecoveryPanel } from "./submission-recovery-panel";
 import { useSaveRecovery } from "./use-save-recovery";
+import { draftKey, runOwner, visibleTo } from "../persistence/recovery";
 
 import Link from "next/link";
-import type { ChangeEvent, ComponentType, DragEvent } from "react";
+import type { ChangeEvent, DragEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   BadgePlus,
-  BrainCircuit,
   Check,
   ChevronDown,
   Columns2,
@@ -21,22 +24,16 @@ import {
   Edit3,
   Eye,
   FileText,
-  HardDrive,
   Images,
   Image as ImageIcon,
-  KeyRound,
   Loader2,
-  LogIn,
   PanelLeftOpen,
   PanelRightOpen,
   Plus,
-  RectangleHorizontal,
   RotateCcw,
   Search,
   Send,
-  SlidersHorizontal,
   Sparkles,
-  TriangleAlert,
   Trash2,
   WandSparkles,
   X,
@@ -45,7 +42,7 @@ import { DynamicIcon } from "lucide-react/dynamic";
 import type { IconName } from "lucide-react/dynamic";
 import { PromptComposer } from "@/components/headless/prompt-composer";
 import { SiteNav } from "@/components/site-nav";
-import { FloatingTooltip } from "@/components/unlumen-ui/floating-tooltip";
+import { GenerationSettings } from "@/modules/generation/components/generation-settings";
 import { brand } from "@/lib/brand";
 import { getBrowserImageModelByAlias, getBrowserImageModelByLegacyId, getBrowserImageModels, normalizeBrowserImageUiSettings, type BrowserImageModel } from "@/modules/model-providers/image-browser";
 import { useModelProviderSettings } from "@/modules/model-providers/browser-settings";
@@ -93,6 +90,15 @@ import {
   shouldOpenImageGenerationGeminiKeyGate,
   shouldOpenPromptRefinerGeminiKeyGate,
 } from "../utils/prompt-refiner-policy";
+import { Button, ButtonLink } from "@/components/base/buttons/button";
+import { cx } from "@/utils/cx";
+import { useGenerationHistory } from "./use-generation-history";
+import { CreationLibrary } from "./creation-library";
+import { Modal, ModalFooter, ModalHeader } from "@/components/base/modal/modal";
+import {
+  RiBrainLine, RiErrorWarningLine, RiHardDriveLine, RiImageLine, RiKeyLine,
+  RiLoginBoxLine, RiSettings4Line, RiSparklingLine, RiStackLine,
+} from "@remixicon/react";
 import { ModelQuickPicker } from "./model-quick-picker";
 import { generationImageOptions } from './generation-model-options';
 import {localProfiles, localProfile, type LocalProfile} from '@/modules/model-providers/local/browser-profiles';
@@ -103,13 +109,13 @@ import { localWorkspaceRun } from '../local/shared-workspace';
 import { ConnectGenerationPanel } from "../connect/connect-generation-panel";
 import { localSourceBlockReason, localProgressMessage } from "../local/capabilities";
 import { GenerationResultsWorkspace } from "./generation-results-workspace";
-import { SequencePlannerPanel, SequenceToggle, type SequenceExecutionViewState, type SequenceExecutionVisual, type SequencePlannerViewState } from "./sequence-planner-panel";
+import { SequencePlannerPanel, type SequenceExecutionViewState, type SequenceExecutionVisual, type SequencePlannerViewState } from "./sequence-planner-panel";
 import { SequenceImportDialog } from "./sequence-import-dialog";
 import { selectedImportTotal } from "../sequence/import-policy";
-import { buildSequenceFramePrompt, clearRecentSequenceId, getRecentSequenceId, loadSequenceLocalSources, saveSequenceLocalSources, SEQUENCE_PRODUCT_LIMITS, selectSequenceReferences, shouldSuggestSequence, type SequencePersistenceRecord, type SequencePlanDraft, type SequencePlannerReferenceInput, type SequenceReferenceRole } from "../sequence";
+import { sequenceRecoveryAttempt, buildSequenceFramePrompt, clearRecentSequenceId, getRecentSequenceId, loadSequenceLocalSources, saveSequenceLocalSources, SEQUENCE_PRODUCT_LIMITS, sequenceFrameInputs, shouldSuggestSequence, type SequencePersistenceRecord, type SequencePlanDraft, type SequencePlannerReferenceInput, type SequenceReferenceRole } from "../sequence";
 
 // TEMP: Hide the prompt chatbox/hover only on the generation workspace. Set this to false to restore it there.
-const hidePromptComposerDuringGeneration = true;
+
 
 function createReferenceClientId() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -252,147 +258,6 @@ const glassPanelClass =
   "border border-white/[0.085] bg-white/[0.045] shadow-[0_26px_90px_rgb(0_0_0_/_0.58),inset_0_1px_0_rgb(255_255_255_/_0.06)] backdrop-blur-xl";
 
 const standaloneImageModels = getBrowserImageModels("standalone-generate");
-const imageCountDescriptions: Record<number, string> = {
-  1: "One image",
-  2: "Two images",
-  3: "Three images",
-  4: "Four images",
-  6: "Six images",
-  8: "Eight images",
-  10: "Ten images",
-  12: "Twelve images",
-  16: "Sixteen images",
-};
-const aspectDescriptions: Record<string, string> = {
-  auto: "Match the input image, or use the model default.",
-  "1:1": "Square social and product layout.",
-  "9:16": "Vertical mobile story format.",
-  "16:9": "Wide cinematic or presentation frame.",
-  "3:4": "Portrait editorial frame.",
-  "4:3": "Classic landscape frame.",
-  "3:2": "Landscape photo frame.",
-  "2:3": "Portrait print and editorial layout.",
-  "5:4": "Compact landscape frame.",
-  "4:5": "Compact portrait frame.",
-  "21:9": "Ultra-wide cinematic composition.",
-  "4:1": "Wide banner frame.",
-  "1:4": "Tall banner frame.",
-  "8:1": "Panoramic strip frame.",
-  "1:8": "Vertical strip frame.",
-};
-
-interface SettingOption {
-  label: string;
-  value: string;
-  description: string;
-  preview?: string;
-}
-
-interface SettingDefinition {
-  key: SettingKey;
-  label: string;
-  tooltip: string;
-  description: string;
-  icon: ComponentType<{ size?: number; className?: string }>;
-  options: SettingOption[];
-}
-
-function createSettingDefinitions(activeModelId: string, models: readonly BrowserImageModel[] = standaloneImageModels): SettingDefinition[] {
-  const selectableModels = models;
-  const activeModel = selectableModels.find((model) => model.legacyModelId === activeModelId)
-    ?? standaloneImageModels.find((model) => model.legacyModelId === activeModelId)
-    ?? standaloneImageModels[0];
-  return [
-  {
-    key: "model",
-    label: "Model",
-    tooltip: "Generation model",
-    description: "Choose the image generation model for this run.",
-    icon: Sparkles,
-    options: selectableModels.length
-      ? selectableModels.map((model) => ({
-          label: model.displayLabel,
-          value: model.legacyModelId,
-          description: model.description,
-        }))
-      : [{ label: "No active image models", value: "", description: "Add or enable provider credentials in Settings." }],
-  },
-  {
-    key: "count",
-    label: "Images",
-    tooltip: "Images per run",
-    description: `How many variations ${brand.name} should generate from one prompt.`,
-    icon: Images,
-    options: activeModel.featureCountPresets["standalone-generate"].map((count) => ({
-      label: `${count}x`,
-      value: String(count),
-      description: imageCountDescriptions[count] ?? `${count} images`,
-    })),
-  },
-  {
-    key: "thinking",
-    label: "Thinking",
-    tooltip: "Image reasoning mode",
-    description: "Controls how much reasoning the model uses before generating.",
-    icon: BrainCircuit,
-    options: (activeModel.reasoning.values.length ? activeModel.reasoning.values : ["provider-managed"]).map((value) => ({
-      label: value.slice(0, 1).toUpperCase() + value.slice(1),
-      value,
-      description: value === "balanced" ? "Good default for quality and speed." : value === "fast" ? "Lower latency for quick drafts." : "More planning for complex brand directions.",
-    })),
-  },
-  {
-    key: "aspect",
-    label: "Aspect",
-    tooltip: "Canvas aspect ratio",
-    description: "Choose the frame shape for generated images.",
-    icon: RectangleHorizontal,
-    options: activeModel.featureAspectRatios["standalone-generate"].map((value) => ({
-      label: value === "auto" ? "Auto" : value,
-      value,
-      description: aspectDescriptions[value] ?? `Generate with a ${value} frame.`,
-      preview: value === "auto" ? "1 / 1" : value.replace(":", " / "),
-    })),
-  },
-  {
-    key: "quality",
-    label: "Size",
-    tooltip: "Output size",
-    description: "Choose a model-supported output size.",
-    icon: SlidersHorizontal,
-    options: activeModel.size.presets.map((preset) => ({
-      label: preset.value === "1K" ? "Standard" : preset.value === "2K" ? "High" : preset.value === "4K" ? "Ultra" : preset.label,
-      value: preset.value,
-      description: preset.value === "1K" ? "Balanced everyday generation size." : preset.value === "2K" ? "Sharper output for design handoff." : "Highest detail target where supported.",
-    })),
-  },
-  {
-    key: "providerQuality",
-    label: "Quality",
-    tooltip: "Provider quality",
-    description: "Choose a quality level supported by the selected model.",
-    icon: SlidersHorizontal,
-    options: (activeModel.quality.values.length ? activeModel.quality.values : ["auto"]).map((value) => ({
-      label: value.slice(0, 1).toUpperCase() + value.slice(1),
-      value,
-      description: value === "auto" ? "Let the provider choose the quality level." : `${value} provider quality.`,
-    })),
-  },
-  {
-    key: "background",
-    label: "Background",
-    tooltip: "Image background",
-    description: "Choose a background mode supported by the selected model.",
-    icon: ImageIcon,
-    options: activeModel.background.values.map((value) => ({
-      label: value.slice(0, 1).toUpperCase() + value.slice(1),
-      value,
-      description: value === "auto" ? "Let the model choose." : `Request a ${value} background.`,
-    })),
-  },
-  ];
-}
-
 const defaultSettings: Record<SettingKey, string> = {
   model: standaloneImageModels[0].legacyModelId,
   count: String(standaloneImageModels[0].count.default),
@@ -402,54 +267,6 @@ const defaultSettings: Record<SettingKey, string> = {
   providerQuality: standaloneImageModels[0].quality.default ?? "auto",
   background: standaloneImageModels[0].background.default,
 };
-
-const settingBadges: Record<SettingKey, Record<string, string>> = {
-  model: Object.fromEntries(standaloneImageModels.map((model) => [model.legacyModelId, model.badge])),
-  count: {
-    "1": "1x",
-    "2": "2x",
-    "3": "3x",
-    "4": "4x",
-    "6": "6x",
-    "8": "8x",
-    "10": "10x",
-    "12": "12x",
-    "16": "16x",
-  },
-  thinking: {
-    balanced: "B",
-    fast: "F",
-    deep: "D",
-    "provider-managed": "Auto",
-  },
-  aspect: {
-    auto: "Auto",
-    "1:1": "1:1",
-    "9:16": "9:16",
-    "16:9": "16:9",
-    "3:4": "3:4",
-    "4:3": "4:3",
-    "3:2": "3:2",
-    "2:3": "2:3",
-    "5:4": "5:4",
-    "4:5": "4:5",
-    "21:9": "21:9",
-    "4:1": "4:1",
-    "1:4": "1:4",
-    "8:1": "8:1",
-    "1:8": "1:8",
-  },
-  quality: {
-    "1K": "1K",
-    "2K": "2K",
-    "4K": "4K",
-  },
-  providerQuality: { auto: "Auto", low: "Low", medium: "Med", high: "High" },
-  background: { auto: "Auto", opaque: "Solid", transparent: "Alpha" },
-};
-
-const railButtonClass =
-  "relative grid h-11 w-11 place-items-center rounded-xl text-white transition hover:bg-white/[0.08]";
 
 const generationTransition = {
   duration: 0.62,
@@ -827,86 +644,38 @@ function GateDialogModal({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const Icon =
-    dialog.icon === "signin"
-      ? LogIn
-      : dialog.icon === "model"
-        ? KeyRound
-        : dialog.icon === "drive"
-          ? HardDrive
-          : dialog.icon === "warning"
-            ? TriangleAlert
-            : Sparkles;
-  const isWarning = dialog.variant === "warning";
+  const icon = dialog.icon === "signin" ? RiLoginBoxLine
+    : dialog.icon === "model" ? RiKeyLine
+    : dialog.icon === "drive" ? RiHardDriveLine
+    : dialog.icon === "warning" ? RiErrorWarningLine
+    : RiSparklingLine;
 
   return (
-    <div className="fixed inset-0 z-[90] grid place-items-center overflow-hidden bg-black/58 px-4 backdrop-blur-xl">
-      <div
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_12%,rgb(255_255_255_/_0.07),transparent_30%),radial-gradient(circle_at_54%_0%,rgb(59_130_246_/_0.09),transparent_25%)]"
-        aria-hidden="true"
+    <Modal isOpen isDismissable={false} onOpenChange={open => { if (!open) onCancel(); }}>
+      <ModalHeader
+        title={dialog.title}
+        description={dialog.description}
+        icon={icon}
+        tone={dialog.variant === "warning" ? "danger" : "default"}
+        closeLabel="Close dialog"
       />
-      <motion.section
-        className="relative w-[min(560px,calc(100vw-28px))] overflow-hidden rounded-2xl border border-white/[0.11] bg-black/42 text-white shadow-[0_34px_150px_rgb(0_0_0_/_0.72),inset_0_1px_0_rgb(255_255_255_/_0.055)] backdrop-blur-2xl"
-        initial={{ opacity: 0, y: 18, scale: 0.96, filter: "blur(8px)" }}
-        animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-        exit={{ opacity: 0, y: 10, scale: 0.98, filter: "blur(8px)" }}
-        transition={{ duration: 0.22, ease: "easeOut" }}
-      >
-        <button
-          className="absolute right-4 top-4 z-10 grid h-9 w-9 place-items-center rounded-xl text-white/42 transition hover:bg-white/[0.08] hover:text-white"
-          type="button"
-          onClick={onCancel}
-          aria-label="Close dialog"
-        >
-          <X size={18} />
-        </button>
-        <div className="p-6 pb-7">
-          <div
-            className={`mb-7 grid h-14 w-14 place-items-center rounded-2xl border shadow-[inset_0_1px_0_rgb(255_255_255_/_0.12)] ${
-              isWarning
-                ? "border-yellow-200/20 bg-yellow-300/12 text-yellow-100"
-                : "border-accent/28 bg-accent/14 text-blue-100"
-            }`}
-          >
-            <Icon size={22} />
-          </div>
-          <h2 className="m-0 max-w-[440px] text-[clamp(34px,4.8vw,56px)] font-light leading-none tracking-normal text-white">
-            {dialog.title}
-          </h2>
-          <p className="m-0 mt-4 max-w-[48ch] text-[15px] font-normal leading-6 text-white/52">
-            {dialog.description}
-          </p>
-        </div>
-        <div className="grid gap-3 border-t border-white/[0.08] bg-black/20 p-4 sm:grid-cols-2">
-          {dialog.allowCancel !== false ? (
-            <button
-              className="h-12 rounded-xl border border-white/[0.1] bg-white/[0.045] px-4 text-[14px] font-semibold text-white/66 transition hover:bg-white/[0.08] hover:text-white"
-              type="button"
-              onClick={onCancel}
-            >
-              {dialog.cancelLabel ?? "Cancel"}
-            </button>
-          ) : null}
-          {dialog.href ? (
-            <Link
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-accent px-4 text-[14px] font-semibold text-white shadow-[0_16px_44px_rgb(59_130_246_/_0.22)] transition hover:bg-accent-hover"
-              href={dialog.href}
-              onClick={onCancel}
-            >
-              {dialog.confirmLabel}
-            </Link>
-          ) : (
-            <button
-              className="h-12 rounded-xl bg-accent px-4 text-[14px] font-semibold text-white shadow-[0_16px_44px_rgb(59_130_246_/_0.22)] transition hover:bg-accent-hover"
-              type="button"
-              onClick={onConfirm}
-            >
-              {dialog.confirmLabel}
-            </button>
-          )}
-        </div>
-      </motion.section>
-    </div>
+      <ModalFooter>
+        {dialog.storageAction ? (
+          <StorageButton onLeaveDraft={onCancel} next="/generate" reconnect={dialog.storageAction === "reconnect"} label={dialog.cancelLabel} />
+        ) : dialog.cancelHref ? (
+          <ButtonLink variant="secondary" href={dialog.cancelHref} onClick={onCancel}>
+            {dialog.cancelLabel}
+          </ButtonLink>
+        ) : dialog.allowCancel !== false ? (
+          <Button variant="secondary" onClick={onCancel}>{dialog.cancelLabel ?? "Cancel"}</Button>
+        ) : null}
+        {dialog.href ? (
+          <ButtonLink href={dialog.href} onClick={onCancel}>{dialog.confirmLabel}</ButtonLink>
+        ) : (
+          <Button onClick={onConfirm}>{dialog.confirmLabel}</Button>
+        )}
+      </ModalFooter>
+    </Modal>
   );
 }
 
@@ -946,7 +715,17 @@ function PromptLibrarySkeleton() {
   );
 }
 
-export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEnabled?: boolean; connectOwnerId?:string } = {}) {
+export function GeneratePage(props: { queueEnabled?: boolean; localEnabled?: boolean; connectOwnerId?: string } = {}) {
+  const { ownerId } = useLibraryOwner();
+  // Do not remount on initial identity verification or a same-owner refresh.
+  const [session, setSession] = useState({ ownerId, epoch: 0 });
+  if (session.ownerId !== ownerId) {
+    setSession({ ownerId, epoch: session.epoch + Number(typeof session.ownerId === "string") });
+  }
+  return <GenerateWorkspace key={session.epoch} {...props} />;
+}
+
+function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled = false }: { queueEnabled?: boolean; localEnabled?: boolean; connectOwnerId?:string } = {}) {
   const [connectSource,setConnectSource]=useState(false);
   const [connectBusy,setConnectBusy]=useState(false);
   const [localBusy, setLocalBusy] = useState(false);
@@ -965,37 +744,54 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   }, [localEnabled,connectOwnerId]);
   const modelProvider = useModelProviderSettings();
   const libraryOwner = useLibraryOwner();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [activeSetting, setActiveSetting] = useState<SettingKey>("aspect");
-  const [settings, setSettings] = useState<Record<SettingKey, string>>(defaultSettings);
-  const [promptText, setPromptText] = useState("");
+  const [sequenceEnabled, setSequenceEnabled] = useState(false);
+  // Keep an explicit plan choice bound to this draft and connection. A stale
+  // choice must remain blocked until replaced, never silently use an API key.
+  const [planChoice, setPlanChoice] = useState("");
+  const plan = modelProvider.settings?.chatgpt;
+  const planOptions = (plan?.models ?? []).map(({ slug, name }) => ({
+    value: "plan:" + plan?.id + "/" + slug, label: name, location: "ChatGPT",
+    logo: "/llm-providers/openai.png", description: "ChatGPT plan · Sends prompts and references to OpenAI",
+  }));
+  const activePlan = !sequenceEnabled && !connectSource ? planChoice : "";
+  const planUnavailable = Boolean(activePlan && !planOptions.some(option => option.value === activePlan));
+  const sequenceVisited = useRef(false);
+  const imageTouched = useRef(false);
+  const [settings, setSettings, seedSequenceSettings] = useModeField<Record<SettingKey, string>>(sequenceEnabled, defaultSettings);
+  const [promptText, setPromptText, setSequencePrompt] = useModeField(sequenceEnabled, "");
   const availableLocalModels = useAvailableLocalModels(localEnabled);
   const localRuntime = useLocalGeneration({prompt:promptText,onPromptChange:setPromptText,requestedProfile:requestedLocalProfile,centralized:true,enabled:localSource&&localEnabled,onSelectedModelChange:setDisplayedLocalProfile,onBusyChange:setLocalBusy});
   const localRun = useMemo(()=>localWorkspaceRun(localRuntime),[localRuntime.job?.id,localRuntime.job?.createdAt,localRuntime.model?.profile,localRuntime.imageURL,localRuntime.requestPrompt]);
-  const [promptBeforeRefineReplacement, setPromptBeforeRefineReplacement] = useState<string | null>(null);
-  const [promptRefiner, setPromptRefiner] = useState<PromptRefinerState>({ status: "idle", answers: [] });
-  const [referenceImages, setReferenceImages] = useState<ReferenceImage[]>([]);
+  const [promptBeforeRefineReplacement, setPromptBeforeRefineReplacement] = useModeField<string | null>(sequenceEnabled, null);
+  const [promptRefiner, setPromptRefiner] = useModeField<PromptRefinerState>(sequenceEnabled, { status: "idle", answers: [] });
+  const [referenceImages, setReferenceImages, setSequenceImages] = useModeField<ReferenceImage[]>(sequenceEnabled, []);
   const [sequenceImportOpen, setSequenceImportOpen] = useState(false);
   const [isDraggingReference, setIsDraggingReference] = useState(false);
-  const [uploadStatus, setUploadStatus] = useState<UploadStatus>("idle");
-  const [uploadMessage, setUploadMessage] = useState("");
+  const [uploadStatus, setUploadStatus] = useModeField<UploadStatus>(sequenceEnabled, "idle");
+  const [uploadMessage, setUploadMessage] = useModeField(sequenceEnabled, "");
   const [cloudRun, setActiveRun] = useState<GenerationRun | null>(null);
+  const [libraryCollapsed, setLibraryCollapsed] = useState(false);
   const [generationHistory, setGenerationHistory] = useState<GenerationRun[]>([]);
   const saveRecovery = useSaveRecovery(!localSource && !connectSource, cloudRun, next => {
     setActiveRun(next);
     setGenerationHistory(current => next ? current.map(item => item.id === next.id ? next : item) : []);
   });
+  const queueOwner = queueEnabled && !localSource && !connectSource ? saveRecovery.owner : null;
+  const queue = useGenerationQueue(queueOwner);
   const submissions = useGenerationSubmissions(!localSource && !connectSource ? saveRecovery.owner : null, saveRecovery.isCurrentOwner, run => {
     setActiveRun(run);
     setGenerationHistory(current => [run, ...current.filter(item => item.id !== run.id)].slice(0, 10));
-  });
-  const activeRun = localSource ? localRun : (cloudRun?.ownerId && cloudRun.ownerId !== saveRecovery.owner) || (cloudRun?.saveRecovery && cloudRun.saveRecovery.ownerId !== saveRecovery.owner) ? null : cloudRun;
+  }, queueOwner ? queue : undefined, { run: cloudRun, reconcile: saveRecovery.reconcile });
+  const [localHistory, setLocalHistory] = useState<GenerationRun | null>(null);
+  const localArchive = localSource && !localRuntime.retained && !localRuntime.pending &&
+    localHistory?.ownerId === libraryOwner.ownerId ? localHistory : null;
+  useEffect(() => { setLocalHistory(null); }, [localSource, libraryOwner.ownerId, localRuntime.retained]);
+  const activeRun = localSource ? localRun ?? localArchive : cloudRun && visibleTo(cloudRun, saveRecovery.owner) ? cloudRun : null;
   const [cloudGenerating, setIsGenerating] = useState(false);
   const isGenerating = localSource ? localRuntime.pending : cloudGenerating;
   const [cloudGenerationError, setCloudGenerationError] = useState<string | null>(null);
   const setGenerationError = useCallback((value:string|null)=>{if(localSource)localRuntime.setError(value);else setCloudGenerationError(value);},[localSource,localRuntime.setError]);
-  const generationError = localSource ? (localRun ? null : localRuntime.error) : cloudGenerationError;
-  const [sequenceEnabled, setSequenceEnabled] = useState(false);
+  const generationError = localSource ? (activeRun ? null : localRuntime.error) : cloudGenerationError;
   const [sequencePlannerState, setSequencePlannerState] = useState<SequencePlannerViewState>({ status: "idle" });
   const [sequencePlannerCalls, setSequencePlannerCalls] = useState(0);
   const [sequenceExecution, setSequenceExecution] = useState<SequenceExecutionViewState>({ status: "idle" });
@@ -1004,7 +800,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   const sequencePlanRevisionRef = useRef(0);
   const [sequenceReferenceRoles, setSequenceReferenceRoles] = useState<Record<string, SequenceReferenceRole>>({});
   const [requestedFocusedImageId, setRequestedFocusedImageId] = useState<string | null>(null);
-  const [isComposerRaised, setIsComposerRaised] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
   const [loadingStep, setLoadingStep] = useState(0);
   const [promptSearch, setPromptSearch] = useState("");
   const [promptListLoading, setPromptListLoading] = useState(true);
@@ -1048,14 +844,9 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     .map((model) => getBrowserImageModelByAlias(model.modelAlias))
     .filter((model): model is BrowserImageModel => Boolean(model));
   const activeChatModels = modelProvider.activeModels("chatOrchestration");
-  const settingDefinitions = createSettingDefinitions(settings.model, activeImageModels);
-  const railSettingDefinitions = (localSource ? [] : settingDefinitions).filter((definition) => definition.key !== "model");
-  const currentDefinition =
-    settingDefinitions.find((definition) => definition.key === activeSetting) ?? settingDefinitions[0];
-  const CurrentSettingIcon = currentDefinition.icon;
-
-  const getSelectedOption = (definition: SettingDefinition) =>
-    definition.options.find((option) => option.value === settings[definition.key]) ?? definition.options[0];
+  const settingsModel = activeImageModels.find(model => model.legacyModelId === settings.model)
+    ?? standaloneImageModels.find(model => model.legacyModelId === settings.model)
+    ?? standaloneImageModels[0];
 
   const filteredPrompts = promptPresets.filter((preset) => {
     const query = promptSearch.trim().toLowerCase();
@@ -1074,9 +865,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       return name.includes(query);
     })
     .slice(0, 80);
-  const activeModelOption =
-    settingDefinitions[0].options.find((option) => option.value === settings.model) ??
-    settingDefinitions[0].options[0];
+  const activeModelOption = { label: activeImageModels.length ? settingsModel.displayLabel : "No active image models" };
   const loadingPhrase = loadingPhrases[loadingStep % loadingPhrases.length];
   const generationActive = Boolean(activeRun || isGenerating || generationError || (localSource && localRuntime.retained));
   const activeModel = settings.model as ModelId;
@@ -1087,13 +876,20 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     : modelReferenceImageLimit;
   const supportsReferenceImages = !localSource && (activeModelMetadata?.supportsReferenceEditing ?? false);
   const hasReferencePanel = referenceImages.length > 0 || Boolean(uploadMessage);
-  const hasPromptRefinerPanel = !localSource && promptRefiner.status !== "idle";
+  const hasPromptRefinerPanel = (!localSource || Boolean(activePlan)) && promptRefiner.status !== "idle";
   const hasComposerTopPanel = hasReferencePanel || hasPromptRefinerPanel || (localSource && promptText.length > 1000);
-  const composerHasDraft = promptText.trim().length > 0 || referenceImages.length > 0;
-  const isPromptComposerCollapsed = generationActive && !isComposerRaised && !composerHasDraft;
-  const activeIterationRootId = activeRun?.iterationRootId ?? activeRun?.id ?? null;
+  const browsingResults = Boolean(activeRun?.images.length && !localSource && !generationError && !isGenerating && !sequenceEnabled);
+
+  const showComposer = !generationActive || (browsingResults && !inspecting);
+  const historyOwner = connectSource ? null : localSource ? libraryOwner.ownerId ?? null : saveRecovery.owner;
+  const history = useGenerationHistory(historyOwner,
+    localSource ? [] : generationHistory.filter(run => visibleTo(run, saveRecovery.owner)), activeRun,
+    queue.jobs.find(job => job.state === "completed" || job.state === "partial")?.id);
+  const visibleHistory = history.runs;
+  const activeIterationRootId = visibleHistory.find(run => run.id === activeRun?.id)?.iterationRootId
+    ?? activeRun?.iterationRootId ?? activeRun?.id ?? null;
   const activeIterationRuns = activeIterationRootId
-    ? generationHistory
+    ? visibleHistory
         .filter((run) => (run.iterationRootId ?? run.id) === activeIterationRootId)
         .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
     : [];
@@ -1114,15 +910,38 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       byteSize: image.size,
     };
   });
-  const showSequenceSuggestion = !sequenceEnabled && shouldSuggestSequence(promptText);
+  const showSequenceSuggestion = !sequenceEnabled && !sequenceVisited.current && shouldSuggestSequence(promptText);
+  const sequenceLocked = sequenceExecution.status === "running" || sequenceExecution.status === "saving";
+  const frozen = sequenceEnabled && "record" in sequenceExecution;
+  const [sequenceBusy, setSequenceBusy] = useState(false);
+  const actionPending = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; sequenceCancelRequestedRef.current = true; };
+  }, []);
+  const switchingBlocked = promptLibraryStatus === "loading" || sequenceLocked || sequenceBusy || sequencePlannerState.status === "loading"
+    || uploadStatus === "uploading" || promptRefiner.status === "loading" || isGenerating || modelSelectionBusy || sequenceImportOpen;
+  const referenceConflict = referenceImages.length > referenceImageLimit || (!supportsReferenceImages && referenceImages.length > 0);
+  const editingBlocked = sequenceEnabled && (frozen || sequenceBusy || sequenceLocked);
+  async function sequenceAction(action: () => Promise<void>) {
+    if (!mounted.current || !sequenceEnabled || actionPending.current || switchingBlocked || generationActionLock.current) return;
+    actionPending.current = true;
+    setSequenceBusy(true);
+    try { await action(); }
+    finally {
+      actionPending.current = false;
+      if (mounted.current) setSequenceBusy(false);
+    }
+  }
 
   function invalidateSequenceApproval() {
+    if (!sequenceEnabled || editingBlocked) return;
     setSequenceExecution({ status: "idle" });
-    sequenceCancelRequestedRef.current = false;
-    setSequencePlannerState((current) => {
-      if (current.status !== "review") return current;
-      return { ...current, approved: false, revision: nextSequencePlanRevision() };
-    });
+    if (sequencePlannerState.status === "error") setSequencePlannerState({ status: "idle" });
+    if (sequencePlannerState.status !== "review") return;
+    const revision = nextSequencePlanRevision();
+    setSequencePlannerState(current => current.status === "review" ? { ...current, approved: false, revision } : current);
   }
 
   function nextSequencePlanRevision() {
@@ -1130,22 +949,45 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     return sequencePlanRevisionRef.current;
   }
 
-  function discardSequencePlan() {
-    setSequenceExecution({ status: "idle" });
-    sequenceCancelRequestedRef.current = false;
-    setSequencePlannerState((current) => current.status === "review" || current.status === "error" ? { status: "idle" } : current);
+  function setSequenceMode(enabled: boolean, useBrief = false) {
+    if (enabled === sequenceEnabled || switchingBlocked || actionPending.current || generationActionLock.current) return;
+    history.cancel();
+    promptActionRef.current++;
+    setSequenceImportOpen(false);
+    setPreviewReference(null);
+    setIsDraggingReference(false);
+    if (enabled && activeRun) startNewPrompt();
+    if (enabled && !sequenceVisited.current) {
+      seedSequenceSettings({ ...settings, count: "1" });
+      if (useBrief) {
+        setSequencePrompt(promptText);
+        setSequenceImages(referenceImages);
+      }
+      sequenceVisited.current = true;
+    }
+    setSequenceEnabled(enabled);
+    setGenerationError(null);
   }
 
-  function setSequenceMode(enabled: boolean) {
-    setSequenceImportOpen(false);
-    setSequenceEnabled(enabled);
+  async function newSequenceDraft() {
+    const confirmed = await openGateDialog({
+      title: "Start a new sequence?",
+      description: "This clears the current brief, references and plan. Saved images stay in Gallery.",
+      confirmLabel: "Start new sequence", cancelLabel: "Keep current sequence", variant: "warning",
+    });
+    if (!confirmed || !mounted.current) return;
+    if ("record" in sequenceExecution) clearRecentSequenceId(sequenceExecution.record.id);
+    setSequenceExecution({ status: "idle" });
     setSequencePlannerState({ status: "idle" });
     setSequencePlannerCalls(0);
-    setSequenceExecution({ status: "idle" });
     sequenceCancelRequestedRef.current = false;
     sequencePlanRevisionRef.current = 0;
-    setGenerationError(null);
-    if (!enabled) setSequenceReferenceRoles({});
+    setSequenceReferenceRoles({});
+    setPromptText("");
+    setReferenceImages([]);
+    setPromptBeforeRefineReplacement(null);
+    setPromptRefiner({ status: "idle", answers: [] });
+    clearUploadFeedbackIfEmpty(0);
   }
 
   async function loadWorkspaceStatus() {
@@ -1206,12 +1048,12 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   }
 
   const handlePromptTextChange = (value: string) => {
+    if (editingBlocked || value === promptText) return;
+    imageTouched.current = true;
     setPromptText(value);
-    discardSequencePlan();
+    invalidateSequenceApproval();
     setPromptBeforeRefineReplacement(null);
-    if (generationActive && value.trim()) {
-      setIsComposerRaised(true);
-    }
+
   };
 
   useEffect(() => {
@@ -1232,7 +1074,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   }, []);
 
   useEffect(() => {
-    if (localSource || sequenceRestoreStartedRef.current || !modelProvider.settings || !workspaceStatus?.authenticated) return;
+    if (localSource || connectSource || sequenceVisited.current || sequenceRestoreStartedRef.current || !modelProvider.settings || !workspaceStatus?.authenticated) return;
     const selectedImage = getBrowserImageModelByAlias(modelProvider.settings.selected.imageGenerationModelAlias);
     if (selectedImage && settings.model !== selectedImage.legacyModelId) return;
     sequenceRestoreStartedRef.current = true;
@@ -1265,13 +1107,16 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
             mimeType: "image/png", generatedImageId: output.generatedImageId,
           };
         }
-        setSequenceEnabled(true);
-        setPromptText(plan.goal);
+        if (sequenceVisited.current || generationActionLock.current) return;
+        sequenceVisited.current = true;
+        seedSequenceSettings({ ...settings, count: "1" });
+        if (!imageTouched.current) setSequenceEnabled(true);
+        setSequencePrompt(plan.goal);
         setSequencePlannerCalls(record.execution.plannerCallsUsed);
         sequencePlanRevisionRef.current = Math.max(sequencePlanRevisionRef.current, plan.revision);
         setSequencePlannerState({ status: "review", plan: draft, approved: true, revision: plan.revision });
         if (sources) {
-          setReferenceImages(sources.map((reference) => ({ clientId: reference.id, dataUrl: reference.dataUrl, mimeType: reference.mimeType, name: reference.label, size: reference.byteSize })));
+          setSequenceImages(sources.map((reference) => ({ clientId: reference.id, dataUrl: reference.dataUrl, mimeType: reference.mimeType, name: reference.label, size: reference.byteSize })));
           setSequenceReferenceRoles(Object.fromEntries(sources.map((reference) => [reference.id, reference.role])));
         }
         const status = record.execution.status === "complete" ? "complete"
@@ -1282,14 +1127,18 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
           : "Original references are unavailable in this browser. Reattach them before continuing." });
       } catch { /* A missing local cache cannot start provider traffic. */ }
     })();
-    return () => { active = false; };
-  }, [modelProvider.settings, workspaceStatus?.authenticated, settings.model, localSource]);
+    return () => { active = false; sequenceRestoreStartedRef.current = false; };
+  }, [modelProvider.settings?.selected.imageGenerationModelAlias, workspaceStatus?.authenticated, settings.model, localSource, connectSource]);
 
   useEffect(() => {
     const alias = modelProvider.settings?.selected?.imageGenerationModelAlias;
+    if (sequenceEnabled && "record" in sequenceExecution) {
+      const { record } = sequenceExecution;
+      const original = record.planRevisions.find(item => item.id === record.execution.activePlanRevisionId);
+      if (alias !== original?.imageModelAlias) return;
+    }
     const selected = alias ? getBrowserImageModelByAlias(alias) : null;
     if (!selected || selected.legacyModelId === settings.model) return;
-    discardSequencePlan();
     setSettings((current) => {
       const normalized = normalizeBrowserImageUiSettings({
         model: current.model,
@@ -1302,14 +1151,15 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       }, selected.legacyModelId, "standalone-generate");
       return { ...current, model: normalized.model, count: String(normalized.count), aspect: normalized.aspectRatio, quality: normalized.imageSize, thinking: normalized.reasoning, providerQuality: normalized.quality ?? "auto", background: normalized.background ?? "auto" };
     });
-  }, [modelProvider.settings?.selected?.imageGenerationModelAlias, settings.model]);
+  }, [modelProvider.settings?.selected?.imageGenerationModelAlias, settings.model, sequenceEnabled, frozen]);
 
+  // Model selection is global. Keep edits and execution identities, but a new
+  // model must never inherit an approval given for a different one.
   useEffect(() => {
-    discardSequencePlan();
-  }, [
-    modelProvider.settings?.selected?.chatOrchestrationModelAlias,
-    modelProvider.settings?.selected?.imageGenerationModelAlias,
-  ]);
+    if (sequencePlannerState.status !== "review" || !sequencePlannerState.approved || "record" in sequenceExecution) return;
+    const revision = nextSequencePlanRevision();
+    setSequencePlannerState(current => current.status === "review" ? { ...current, approved: false, revision } : current);
+  }, [modelProvider.settings?.selected?.chatOrchestrationModelAlias, modelProvider.settings?.selected?.imageGenerationModelAlias]);
 
   const previousPromptOwner = useRef(libraryOwner.ownerId);
   useEffect(() => {
@@ -1385,22 +1235,6 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       if (epoch === promptListEpochRef.current) { promptListBusyRef.current = false; setLoadingMorePrompts(false); }
     }
   };
-
-  useEffect(() => {
-    if (referenceImages.length <= referenceImageLimit) return;
-
-    setReferenceImages((current) => current.slice(0, referenceImageLimit));
-    setUploadStatus("error");
-    setUploadMessage(`${activeModelOption.label} allows ${referenceImageLimit} reference images; extra images were removed.`);
-  }, [activeModelOption.label, referenceImageLimit, referenceImages.length]);
-
-  useEffect(() => {
-    if (supportsReferenceImages || (referenceImages.length === 0 && !uploadMessage)) return;
-    setReferenceImages([]);
-    setPreviewReference(null);
-    setUploadStatus("error");
-    setUploadMessage(`${activeModelOption.label} is text-to-image only and does not accept reference images.`);
-  }, [activeModelOption.label, referenceImages.length, supportsReferenceImages, uploadMessage]);
 
   const openCreatePrompt = () => {
     promptActionRef.current++;
@@ -1544,7 +1378,9 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const usePrompt = async (preset: PromptPreset) => {
+    if (editingBlocked || uploadStatus === "uploading") return;
     if(localSource && localRuntime.retained){setLocalSwitchError("Finish the current request before applying another prompt.");return;}
+    imageTouched.current = true;
     const action = ++promptActionRef.current;
     try {
       if (preset.referencesLoaded === false) {
@@ -1563,7 +1399,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       return;
     }
     if(localSource && preset.referenceImages?.length){setLocalSwitchError("This preset includes reference images. Choose an editing-capable model before applying it.");return;}
-    discardSequencePlan();
+    invalidateSequenceApproval();
     const presetPrompt = preset.prompt.trim();
     setPromptText((current) => {
       const currentPrompt = current.trim();
@@ -1740,12 +1576,19 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const removeReferenceImage = (index: number) => {
+    if (editingBlocked) return;
     const removedId = sequenceReferences[index]?.id;
-    setSequencePlannerState((current) => current.status === "review"
+    if (sequenceEnabled && removedId) setSequenceReferenceRoles(current => {
+      const next = { ...current };
+      delete next[removedId];
+      return next;
+    });
+    const revision = sequenceEnabled && sequencePlannerState.status === "review" ? nextSequencePlanRevision() : null;
+    if (revision !== null) setSequencePlannerState((current) => current.status === "review"
       ? {
           ...current,
           approved: false,
-          revision: nextSequencePlanRevision(),
+          revision,
           plan: {
             ...current.plan,
             frames: current.plan.frames.map((frame) => ({
@@ -1763,8 +1606,11 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const clearReferenceImages = () => {
-    setSequencePlannerState((current) => current.status === "review"
-      ? { ...current, approved: false, revision: nextSequencePlanRevision(), plan: { ...current.plan, frames: current.plan.frames.map((frame) => ({ ...frame, referenceIds: [] })) } }
+    if (editingBlocked) return;
+    if (sequenceEnabled) setSequenceReferenceRoles({});
+    const revision = sequenceEnabled && sequencePlannerState.status === "review" ? nextSequencePlanRevision() : null;
+    if (revision !== null) setSequencePlannerState((current) => current.status === "review"
+      ? { ...current, approved: false, revision, plan: { ...current.plan, frames: current.plan.frames.map((frame) => ({ ...frame, referenceIds: [] })) } }
       : current);
     setReferenceImages([]);
     setUploadStatus("idle");
@@ -1831,6 +1677,8 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const addReferenceImages = async (files: File[]) => {
+    if (editingBlocked || uploadStatus === "uploading" || promptLibraryStatus === "loading") return;
+    imageTouched.current = true;
     const remainingSlots = Math.max(0, referenceImageLimit - referenceImages.length);
     if (remainingSlots === 0) {
       setUploadStatus("error");
@@ -1860,7 +1708,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const addImportedSequenceImages = (images: ReferenceImage[]) => {
-    if (!sequenceEnabled || !supportsReferenceImages || sequenceExecution.status !== "idle" || images.length > referenceImageLimit - referenceImages.length) {
+    if (!sequenceEnabled || !supportsReferenceImages || editingBlocked || images.length > referenceImageLimit - referenceImages.length) {
       setUploadStatus("error");
       setUploadMessage("Sequence reference capacity changed. Review the import again.");
       return false;
@@ -1917,8 +1765,12 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const requestPromptRefinement = async (answers: PromptRefinerAnswer[] = []) => {
-    if (isGenerating || promptRefiner.status === "loading") return;
+    if (editingBlocked || isGenerating || promptRefiner.status === "loading") return;
 
+    if (planUnavailable || (localSource && !activePlan)) {
+      setPromptRefiner({ status: "error", answers, message: "Your ChatGPT connection changed. Choose a prompt assistant again." });
+      return;
+    }
     const prompt = promptText.trim();
     if (!prompt && referenceImages.length === 0) {
       setPromptRefiner({
@@ -1929,7 +1781,6 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       return;
     }
 
-    setIsComposerRaised(true);
     setPromptRefiner({
       status: "loading",
       answers,
@@ -1939,7 +1790,10 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     try {
       const response = await fetch("/api/prompt-refiner", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(activePlan && { "x-kavero-chatgpt": activePlan.slice("plan:".length) }),
+        },
         body: JSON.stringify({
           prompt,
           referenceImages,
@@ -1953,7 +1807,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         throw new Error("Sign in to refine prompts.");
       }
 
-      if (shouldOpenPromptRefinerGeminiKeyGate(response.status, payload.error)) {
+      if (!activePlan && shouldOpenPromptRefinerGeminiKeyGate(response.status, payload.error)) {
         await requireGeminiKey();
         throw new Error("Add your Gemini API key before refining prompts.");
       }
@@ -2009,15 +1863,15 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const replacePromptWithRefinement = () => {
-    if (promptRefiner.status !== "refined") return;
-    discardSequencePlan();
+    if (editingBlocked || promptRefiner.status !== "refined") return;
+    invalidateSequenceApproval();
     setPromptBeforeRefineReplacement(promptRefiner.originalPrompt);
     setPromptText(promptRefiner.refinedPrompt);
   };
 
   const undoPromptRefinementReplacement = () => {
-    if (promptBeforeRefineReplacement === null) return;
-    discardSequencePlan();
+    if (editingBlocked || promptBeforeRefineReplacement === null) return;
+    invalidateSequenceApproval();
     setPromptText(promptBeforeRefineReplacement);
     setPromptBeforeRefineReplacement(null);
   };
@@ -2026,7 +1880,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   const performGenerate = async (value: string) => {
     if (localSource) { await localRuntime.submit(); return; }
     const prompt = value.trim();
-    if (!prompt || isGenerating) return;
+    if (!prompt || isGenerating || referenceConflict) return;
     const selectedImageAlias = modelProvider.settings?.selected?.imageGenerationModelAlias;
     if (!selectedImageAlias || !activeImageModels.some((model) => model.modelAlias === selectedImageAlias)) {
       setGenerationError(localEnabled ? "No cloud image model is selected. Choose a local model to use your GPU, or configure a cloud provider in Settings." : "No active image model is selected. Add provider credentials or choose an active model in Settings.");
@@ -2069,8 +1923,6 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     setActiveRun(draftRun);
     setRequestedFocusedImageId(null);
     setGenerationError(null);
-    setSettingsOpen(false);
-    setIsComposerRaised(false);
     setIsGenerating(true);
 
     try {
@@ -2088,8 +1940,18 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
           referenceImages: submittedReferenceImages,
           clientRunId: runId,
         }, "generation", draftRun.ownerId ?? null);
+      if (response.status === 202) {
+        setActiveRun(null);
+        return;
+      }
 
       if (!response.ok) {
+        if (response.status === 503 && payload.details?.code === "generation-worker-offline") {
+          setActiveRun(null);
+          setPromptText(prompt);
+          setReferenceImages(submittedReferenceImages);
+          return;
+        }
         if (response.status === 409 && (payload.details as { code?: string } | undefined)?.code === "model-selection-stale") {
           setActiveRun(null);
           setPromptText(prompt);
@@ -2123,7 +1985,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         images: payload.images ?? [],
         text: payload.text ?? "",
         warnings: payload.warnings ?? [],
-        saveRecovery: payload.saveRecovery,
+        submissionId: payload.submissionId, saveRecovery: payload.saveRecovery,
       };
 
       setActiveRun(nextRun);
@@ -2137,6 +1999,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
 
   const handleGenerate = async (value: string) => {
     if (generationActionLock.current) return;
+    history.cancel();
     generationActionLock.current = true;
     try { await performGenerate(value); }
     catch (error) { setGenerationError(error instanceof Error ? error.message : "Generation could not start."); }
@@ -2150,26 +2013,30 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   }
 
   const startNewPrompt = () => {
+    history.cancel();
+    if (localArchive) { setLocalHistory(null); setRequestedFocusedImageId(null); return; }
     if (localSource) { if (!localRuntime.retained || localRuntime.terminal) localRuntime.clear(); return; }
     setActiveRun(null);
     setRequestedFocusedImageId(null);
     setGenerationError(null);
-    setIsComposerRaised(true);
   };
 
+  const needsNewDraft = frozen || sequencePlannerCalls >= SEQUENCE_PRODUCT_LIMITS.maximumPlannerCalls;
+  const imageModelReady = activeImageModels.some(model => model.modelAlias === modelProvider.settings?.selected.imageGenerationModelAlias && model.legacyModelId === settings.model);
+  const plannerReady = sequencePlannerEligible && !referenceConflict && imageModelReady;
+
   const requestSequencePlan = async (value = promptText) => {
+    if (needsNewDraft) return newSequenceDraft();
+    if (!plannerReady) return;
+    if (sequencePlannerState.status === "review" && !value.trim()) return;
+    if (sequencePlannerState.status === "review" && !(await openGateDialog({
+      title: "Replace this plan?", description: "Planning again uses one planner call. You’ll review the new frames before generating.",
+      confirmLabel: "Plan again", cancelLabel: "Keep current plan", variant: "warning",
+    }))) return;
     const goal = value.trim();
-    if (!sequenceEnabled || sequencePlannerState.status === "loading") return;
+    if (!mounted.current || !sequenceEnabled || sequencePlannerState.status === "loading") return;
     if (!goal) {
       setSequencePlannerState({ status: "error", message: "Describe the sequence goal before planning." });
-      return;
-    }
-    if (!sequencePlannerEligible) {
-      setSequencePlannerState({ status: "error", message: "Choose an active sequence-eligible chat model in Settings." });
-      return;
-    }
-    if (sequencePlannerCalls >= SEQUENCE_PRODUCT_LIMITS.maximumPlannerCalls) {
-      setSequencePlannerState({ status: "error", message: "This draft has reached its planner-call limit. Turn Sequence off and on to start a new draft." });
       return;
     }
     const selectedImageAlias = modelProvider.settings?.selected.imageGenerationModelAlias;
@@ -2178,9 +2045,10 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       return;
     }
     const status = await loadWorkspaceStatus();
-    if (!(await requireSignedIn(status))) return;
-
+    if (!(await requireSignedIn(status)) || !mounted.current) return;
     const plannerCallNumber = sequencePlannerCalls + 1;
+    setUploadMessage("");
+    setUploadStatus("idle");
     setSequencePlannerCalls(plannerCallNumber);
     setSequencePlannerState({ status: "loading" });
     try {
@@ -2199,19 +2067,26 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         await requireSignedIn();
         throw new Error("Sign in to plan a sequence.");
       }
-      if (shouldOpenPromptRefinerGeminiKeyGate(response.status, payload?.error)) {
+      if (!activePlan && shouldOpenPromptRefinerGeminiKeyGate(response.status, payload?.error)) {
         await requireGeminiKey();
         throw new Error("Add your Gemini API key before planning a sequence.");
       }
       if (!response.ok || !payload?.plan) throw new Error(payload?.error ?? "Sequence planning failed.");
       const revision = nextSequencePlanRevision();
+      setSequenceExecution({ status: "idle" });
       setSequencePlannerState({ status: "review", plan: payload.plan, approved: false, revision });
     } catch (error) {
-      setSequencePlannerState({ status: "error", message: error instanceof Error ? error.message : "Sequence planning failed." });
+      const message = error instanceof Error ? error.message : "Sequence planning failed.";
+      if (sequencePlannerState.status === "review") {
+        setSequencePlannerState({ ...sequencePlannerState, approved: false });
+        setUploadStatus("error");
+        setUploadMessage(message);
+      } else setSequencePlannerState({ status: "error", message });
     }
   };
 
   const handleSequencePlanChange = (plan: SequencePlanDraft) => {
+    if (editingBlocked) return;
     setSequenceExecution({ status: "idle" });
     sequenceCancelRequestedRef.current = false;
     const revision = nextSequencePlanRevision();
@@ -2219,6 +2094,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const moveSequenceReference = (index: number, direction: -1 | 1) => {
+    if (editingBlocked) return;
     const nextIndex = index + direction;
     if (nextIndex < 0 || nextIndex >= referenceImages.length) return;
     invalidateSequenceApproval();
@@ -2230,6 +2106,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const changeSequenceReferenceRole = (id: string, role: SequenceReferenceRole) => {
+    if (editingBlocked) return;
     invalidateSequenceApproval();
     setSequenceReferenceRoles((current) => ({ ...current, [id]: role }));
   };
@@ -2240,6 +2117,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const checkpointSequence = async (record: SequencePersistenceRecord, action: Record<string, unknown>) => {
+    if (!mounted.current) throw new Error("Sequence session closed.");
     const response = await fetch("/api/sequence/runs", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -2266,6 +2144,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     sourceReferences: readonly SequencePlannerReferenceInput[] = sequenceReferences,
   ) => {
     const sequenceOwner = saveRecovery.owner;
+    if (!mounted.current) return;
     let record = initialRecord;
     let visuals = { ...initialVisuals };
     if (record.execution.status === "awaiting-approval") {
@@ -2273,6 +2152,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     }
 
     while (record.execution.status === "running") {
+      if (!mounted.current) return;
       if (sequenceCancelRequestedRef.current) {
         record = await checkpointSequence(record, { action: "cancel" });
         setSequenceExecution({ status: "cancelled", record, visuals, message: "Execution stopped before the next frame." });
@@ -2286,13 +2166,9 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         return;
       }
 
-      const selectedReferences = selectSequenceReferences({
-        frame,
-        frames: plan.frames,
-        references: plan.references,
-        outputs: record.outputs,
-        maximumReferences: getBrowserImageModelByAlias(plan.imageModelAlias)?.maximumReferenceImages ?? 0,
-      });
+      const { selected: selectedReferences, referenceIds, sourceOutputIds } = sequenceFrameInputs(
+        plan, frame, record.outputs, getBrowserImageModelByAlias(plan.imageModelAlias)?.maximumReferenceImages ?? 0,
+      );
       const attemptId = crypto.randomUUID();
       let attemptStarted = false;
 
@@ -2320,22 +2196,28 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
             reference.mimeType = blob.type;
           }
         }
-        const sourceOutputIds = selectedReferences.filter((selected) => selected.kind === "prior-output").map((selected) => selected.id);
         const prompt = buildSequenceFramePrompt(plan, frame);
-        record = await checkpointSequence(record, { action: "attempt-start", frameId: frame.id, attemptId, replacesOutputId: frame.acceptedOutputId });
+        const render = {
+          count: 1,
+          thinking: settings.thinking,
+          aspectRatio: settings.aspect,
+          imageSize: settings.quality,
+          quality: settings.providerQuality,
+          background: settings.background,
+          schema: "none",
+        } as const;
+        record = await checkpointSequence(record, {
+          action: "attempt-start", frameId: frame.id, attemptId, replacesOutputId: frame.acceptedOutputId,
+          render: { ...render, referenceImages: frameReferences.map(({ id, mimeType }) => ({ id, mimeType })) },
+        });
         attemptStarted = true;
         setSequenceExecution({ status: "running", record, visuals, message: `Generating frame ${frame.position} of ${plan.frames.length}…` });
+        if (!mounted.current) return;
         const { response, payload } = await submissions.submit({
             prompt,
             modelAlias: plan.imageModelAlias,
             model: settings.model,
-            count: 1,
-            thinking: settings.thinking,
-            aspectRatio: settings.aspect,
-            imageSize: settings.quality,
-            quality: settings.providerQuality,
-            background: settings.background,
-            schema: "none",
+            ...render,
             referenceImages: frameReferences.map(({ dataUrl, mimeType, name }) => ({ dataUrl, mimeType, name })),
             clientRunId: `${record.id}-${frame.id}-${attemptId}`,
             sequenceContext: {
@@ -2344,7 +2226,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
               frameId: frame.id,
               framePosition: frame.position,
               attemptId,
-              referenceIds: selectedReferences.filter((selected) => selected.kind === "reference").map((selected) => selected.id),
+              referenceIds,
               sourceOutputIds,
             },
           }, "sequence", sequenceOwner);
@@ -2356,10 +2238,11 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         const image = payload?.images?.[0];
         const generatedImageId = payload?.persistence?.generatedImageIds?.[0];
         if (!image || !generatedImageId || !payload?.persistence?.generationId) {
-          if (image && payload?.saveRecovery) setActiveRun({
-            id: payload.saveRecovery.batchId, prompt, model: payload.model ?? plan.imageModelAlias,
+          if (image && payload) setActiveRun({
+            sequenceFrame: true, ownerId: sequenceOwner ?? undefined,
+            submissionId: payload.submissionId, id: draftKey({ ...payload, ownerId: sequenceOwner ?? undefined }, sequenceOwner) ?? attemptId, prompt, model: payload.model ?? plan.imageModelAlias,
             modelLabel: payload.modelLabel ?? activeModelOption.label, kind: "image", images: [image], text: payload.text ?? "",
-            referenceImages: [], createdAt: new Date().toISOString(), settings: { ...settings },
+            referenceImages: [], createdAt: new Date().toISOString(), settings: { ...settings, count: "1" },
             warnings: payload.warnings ?? [], saveRecovery: payload.saveRecovery,
           });
           throw new SequenceFrameError("The generated frame was retained. Save or download it from the results workspace; sequence execution has stopped.", false);
@@ -2370,7 +2253,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
           generatedImageId,
           modelAlias: plan.imageModelAlias,
           prompt,
-          referenceIds: selectedReferences.filter((selected) => selected.kind === "reference").map((selected) => selected.id),
+          referenceIds,
           sourceOutputIds,
         });
         visuals = {
@@ -2379,6 +2262,8 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         };
         const frameRun: GenerationRun = {
           id: payload.persistence.generationId,
+          sequenceFrame: true,
+          ownerId: sequenceOwner ?? undefined,
           prompt,
           model: payload.model ?? plan.imageModelAlias,
           modelLabel: payload.modelLabel ?? activeModelOption.label,
@@ -2389,7 +2274,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
           createdAt: new Date().toISOString(),
           settings: { ...settings },
           warnings: payload.warnings ?? [],
-          saveRecovery: payload.saveRecovery,
+          submissionId: payload.submissionId, saveRecovery: payload.saveRecovery,
         };
         setGenerationHistory((current) => [frameRun, ...current.filter((item) => item.id !== frameRun.id)].slice(0, 10));
         setSequenceExecution({
@@ -2427,7 +2312,8 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const executeApprovedSequence = async () => {
-    if (sequencePlannerState.status !== "review" || !sequencePlannerState.approved || sequenceExecution.status === "saving") return;
+    if (!promptText.trim() || !plannerReady || sequencePlannerState.status !== "review" || !sequencePlannerState.approved ||
+        (sequenceExecution.status !== "idle" && sequenceExecution.status !== "startup-error")) return;
     const plannerModelAlias = modelProvider.settings?.selected.chatOrchestrationModelAlias;
     const imageModelAlias = modelProvider.settings?.selected.imageGenerationModelAlias;
     if (!plannerModelAlias || !imageModelAlias) {
@@ -2439,6 +2325,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     if (activeModelMetadata?.provider === "gemini" && !(await requireGeminiKey(status))) return;
     if (!(await ensureGenerateStorageReady({ workspaceStatus: status, loadDrivePreflight, openGateDialog }))) return;
     sequenceCancelRequestedRef.current = false;
+    if (!mounted.current) return;
     setSequenceExecution({ status: "saving", message: "Freezing the approved plan before generation…" });
     try {
       const response = await fetch("/api/sequence/runs", {
@@ -2456,6 +2343,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       });
       const payload = (await response.json().catch(() => null)) as { sequence?: SequencePersistenceRecord; error?: string } | null;
       if (!response.ok || !payload?.sequence) throw new SequenceFrameError(payload?.error ?? "Unable to freeze the approved sequence.", response.status >= 500);
+      if (!mounted.current) return;
       await saveSequenceLocalSources(payload.sequence.id, sequenceReferences);
       await runSequence(payload.sequence, {});
     } catch (error) {
@@ -2468,7 +2356,18 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     setSequenceExecution((current) => current.status === "running" ? { ...current, cancelRequested: true, message: "Stopping after the current frame…" } : current);
   };
 
+  function originalModelReady() {
+    if (!("record" in sequenceExecution)) return false;
+    const { record } = sequenceExecution;
+    const plan = record.planRevisions.find(item => item.id === record.execution.activePlanRevisionId);
+    if (plan && activeImageModels.some(model => model.modelAlias === plan.imageModelAlias && model.legacyModelId === settings.model)
+        && modelProvider.settings?.selected.imageGenerationModelAlias === plan.imageModelAlias && !referenceConflict) return true;
+    setSequenceExecution({ ...sequenceExecution, message: "Select the original image model before continuing this sequence." });
+    return false;
+  }
+
   const resumeSequence = async () => {
+    if (!originalModelReady()) return;
     if (!(sequenceExecution.status === "partial" || sequenceExecution.status === "cancelled")) return;
     sequenceCancelRequestedRef.current = false;
     try {
@@ -2480,6 +2379,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const regenerateSequence = async (action: { mode: "from-frame"; frameId: string } | { mode: "affected-reference"; referenceId: string }) => {
+    if (!originalModelReady()) return;
     if (sequenceExecution.status !== "complete") return;
     const previous = sequenceExecution;
     setSequenceExecution({ ...previous, status: "running", message: "Preparing selected frames for regeneration…" });
@@ -2493,9 +2393,10 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const replaceSequenceReferenceImage = async (referenceId: string, file: File) => {
+    if (!originalModelReady()) return;
     if (sequenceExecution.status !== "complete") return;
     if (!isSupportedImageMimeType(file.type) || file.size === 0 || file.size > SEQUENCE_PRODUCT_LIMITS.maximumUploadBytes) {
-      setSequenceExecution({ ...sequenceExecution, status: "error", message: "Choose a supported reference image within the 10 MiB limit." });
+      setSequenceExecution({ ...sequenceExecution, message: "Choose a supported reference image within the 10 MiB limit." });
       return;
     }
     const existing = sequenceReferences.find((reference) => reference.id === referenceId);
@@ -2541,11 +2442,11 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const recoverSequence = async () => {
-    if (!(sequenceExecution.status === "error" || sequenceExecution.status === "partial")) return;
+    if (sequenceExecution.status !== "error" && sequenceExecution.status !== "partial" && sequenceExecution.status !== "cancelled") return;
     const previous = sequenceExecution;
     try {
       let record = previous.record;
-      if (record.attempts.some((attempt) => attempt.status === "running" || (attempt.status === "failed" && !attempt.retryable))) {
+      if (sequenceRecoveryAttempt(record)) {
         record = await checkpointSequence(record, { action: "recover" });
       }
       const visuals = { ...previous.visuals };
@@ -2555,15 +2456,21 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
           visuals[frame.id] = { dataUrl: `/api/gallery/images/${encodeURIComponent(output.generatedImageId)}/content`, mimeType: "image/png", generatedImageId: output.generatedImageId };
         }
       }
-      if (record.execution.status === "partially-complete" || record.execution.status === "failed") {
-        setSequenceExecution({ status: "partial", record, visuals, message: "The previous outcome remains unresolved. Check saved results; no new paid attempt was started." });
+      if (sequenceRecoveryAttempt(record) || record.execution.status === "partially-complete" || record.execution.status === "failed") {
+        setSequenceExecution({ status: record.execution.status === "cancelled" ? "cancelled" : "partial", record, visuals, message: "The previous outcome remains unresolved. Check saved results; no new paid attempt was started." });
         return;
       }
       if (record.execution.status === "complete") {
         setSequenceExecution({ status: "complete", record, visuals, message: "Recovered the saved sequence." });
       } else {
-        sequenceCancelRequestedRef.current = false;
-        await runSequence(record, visuals);
+        // Reconciliation must never dispatch the next paid frame. Pause between
+        // attempts using the existing cancellation checkpoint and Resume action.
+        if (record.execution.status === "running" && !record.attempts.some(attempt => attempt.status === "running")) {
+          record = await checkpointSequence(record, { action: "cancel" });
+        }
+        setSequenceExecution(record.execution.status === "cancelled"
+          ? { status: "cancelled", record, visuals, message: "Progress recovered. Resume to generate the remaining frames." }
+          : { status: "error", record, visuals, message: "The last frame is still unresolved. No new frame was started." });
       }
     } catch (error) {
       setSequenceExecution({ ...previous, message: error instanceof Error ? error.message : "Unable to reconcile the interrupted sequence." });
@@ -2571,21 +2478,31 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
   };
 
   const handlePrimarySubmit = (value: string) => {
+    history.cancel();
     if (localSource) { if (!localRuntime.pending && !localRuntime.job) void localRuntime.submit(); return; }
     if (sequenceEnabled) {
-      void requestSequencePlan(value);
+      void sequenceAction(() => requestSequencePlan(value));
       return;
     }
     void handleGenerate(value);
   };
 
+  const openHistory = (run: GenerationRun, focus = false) => {
+    if (generationActionLock.current || isGenerating) return;
+    void history.open(run, result => {
+      if (generationActionLock.current || !historyOwner || result.ownerId !== historyOwner) return;
+      if (localSource) setLocalHistory(result);
+      else {
+        if (!saveRecovery.isCurrentOwner(historyOwner)) return;
+        setActiveRun(result);
+      }
+      setRequestedFocusedImageId(focus ? result.images[0]?.id ?? null : null);
+      setGenerationError(null);
+    });
+  };
+
   const returnToLatestResults = () => {
-    const latestRun = generationHistory[0];
-    if (!latestRun) return;
-    setActiveRun(latestRun);
-    setRequestedFocusedImageId(null);
-    setGenerationError(null);
-    setIsComposerRaised(false);
+    if (visibleHistory[0]) openHistory(visibleHistory[0]);
   };
 
   const performImageEdit = async (sourceImage: GeneratedImage, editPrompt: string) => {
@@ -2632,7 +2549,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         sourceGenerationId: sourceRun.id,
         sourceImageId: sourceImage.id,
         clientRunId: editRunId,
-      }, "edit", sourceRun.ownerId ?? sourceRun.saveRecovery?.ownerId ?? null);
+      }, "edit", runOwner(sourceRun) ?? null);
     if (!response.ok) {
       if (response.status === 409 && (payload.details as { code?: string } | undefined)?.code === "model-selection-stale") {
         await modelProvider.refresh();
@@ -2646,7 +2563,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
 
     const nextRun: GenerationRun = {
       id: editRunId,
-      ownerId: sourceRun.ownerId ?? sourceRun.saveRecovery?.ownerId,
+      ownerId: runOwner(sourceRun) ?? undefined,
       prompt: editPrompt,
       model: payload.model ?? runModel.modelAlias,
       modelLabel: payload.modelLabel ?? runModel.displayLabel,
@@ -2662,7 +2579,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       createdAt: new Date().toISOString(),
       settings: { ...sourceRun.settings, count: "1", model: runModel.legacyModelId },
       warnings: payload.warnings ?? [],
-      saveRecovery: payload.saveRecovery,
+      submissionId: payload.submissionId, saveRecovery: payload.saveRecovery,
       parentRunId: sourceRun.id,
       sourceImageId: sourceImage.id,
       iterationRootId: sourceRun.iterationRootId ?? sourceRun.id,
@@ -2679,6 +2596,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
 
   const editGeneratedImage = async (image: GeneratedImage, prompt: string) => {
     if (generationActionLock.current) throw new Error("A generation action is already in progress.");
+    history.cancel();
     generationActionLock.current = true;
     try { await performImageEdit(image, prompt); } finally { generationActionLock.current = false; }
   };
@@ -2799,22 +2717,22 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     </div>
   ) : null;
 
-  const imageChoices = generationImageOptions({cloud: activeImageModels, availableLocal: availableLocalModels, cloudLogos: Object.fromEntries((modelProvider.settings?.catalog??[]).map(model=>[model.modelAlias,model.providerLogoPath])), localEnabled, connectEnabled: Boolean(connectOwnerId), references: referenceImages.length, sequence: sequenceEnabled || sequenceExecution.status !== "idle", activeResult: Boolean(activeRun), generating: isGenerating});
+  const imageChoices = generationImageOptions({cloud: activeImageModels, availableLocal: availableLocalModels, cloudLogos: Object.fromEntries((modelProvider.settings?.catalog??[]).map(model=>[model.modelAlias,model.providerLogoPath])), localEnabled, connectEnabled: Boolean(connectOwnerId), references: referenceImages.length, sequence: sequenceEnabled, activeResult: Boolean(activeRun), generating: isGenerating});
   const selectedImageChoice = connectSource ? 'connected' : localSource ? `local:${displayedLocalProfile ?? requestedLocalProfile ?? localProfiles[0].profile}` : `cloud:${modelProvider.settings?.selected.imageGenerationModelAlias ?? ''}`;
   const chooseLocalSource = (profile?: LocalProfile) => {
     if (connectBusy || localBusy || modelSelectionBusy) return;
-    const blocked = localSourceBlockReason({ references: referenceImages.length, activeResult: Boolean(activeRun), generating: isGenerating, sequence: sequenceEnabled || sequenceExecution.status !== "idle" });
+    const blocked = localSourceBlockReason({ references: referenceImages.length, activeResult: Boolean(activeRun), generating: isGenerating, sequence: sequenceEnabled });
     if (blocked) { setLocalSwitchError(blocked); return; }
     const target = profile ?? availableLocalModels[0];
     if (!target || !availableLocalModels.includes(target)) { setLocalSwitchError("No local image model is ready for your account. Install or prepare one in Model Hub."); return; }
     setRequestedLocalProfile(target);
-    setLocalSwitchError(null); setSettingsOpen(false); setConnectSource(false); sessionStorage.removeItem("kavero-connect-source"); setLocalSource(true); sessionStorage.setItem("kavero-local-source", "local");
+    setLocalSwitchError(null); setConnectSource(false); sessionStorage.removeItem("kavero-connect-source"); setLocalSource(true); sessionStorage.setItem("kavero-local-source", "local");
   };
   const chooseImageModel = async (value: string) => {
     if (connectBusy || localBusy || modelSelectionBusy || imageChoices.find(option => option.value === value)?.disabledReason) return;
     if (value.startsWith('local:')) { const profile = localProfile(value.slice(6)); if (profile) chooseLocalSource(profile.profile); return; }
     if (value === 'connected') {
-      setLocalSwitchError(null); setSettingsOpen(false); setLocalSource(false); setConnectSource(true); sessionStorage.setItem("kavero-local-source", "cloud"); sessionStorage.setItem("kavero-connect-source", "computer"); return;
+      setLocalSwitchError(null); setLocalSource(false); setConnectSource(true); sessionStorage.setItem("kavero-local-source", "cloud"); sessionStorage.setItem("kavero-connect-source", "computer"); return;
     }
     if (!value.startsWith('cloud:') || !imageChoices.some(option => option.value === value)) return;
     setModelSelectionBusy(true); setLocalSwitchError(null);
@@ -2825,23 +2743,78 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
     } catch { setLocalSwitchError('Could not select this model. Retry your selection.'); }
     finally { setModelSelectionBusy(false); }
   };
-  const modelControls = generationActive || connectBusy ? null : <div className="fixed right-4 top-16 z-50 w-[min(460px,calc(100vw-2rem))]">
-    <div className={`grid gap-2 ${!localSource && !connectSource ? 'grid-cols-2' : 'grid-cols-1'}`} aria-label="Generation models">
-      <ModelQuickPicker label="Image model" icon={Images} value={selectedImageChoice} options={imageChoices} emptyLabel={connectSource?"Connected computer":"Choose image model"} disabled={connectBusy || localBusy || modelSelectionBusy} onSelect={value => void chooseImageModel(value)} footer={<Link className="block border-t border-white/10 px-3 py-3 text-xs text-white/60 hover:text-white" href="/settings/models">Manage models & downloads</Link>}/>
-      {!localSource && !connectSource && <ModelQuickPicker label="Prompt assistant" icon={BrainCircuit} value={modelProvider.settings?.selected.chatOrchestrationModelAlias ?? ''} options={activeChatModels.map(model => ({value: model.modelAlias, label: model.displayLabel, logo:model.providerLogoPath, description: `Conversation / prompt assistance · ${model.providerLabel}`}))} emptyLabel="Optional" onSelect={chatOrchestrationModelAlias => void modelProvider.saveSelection({chatOrchestrationModelAlias})}/>}
-    </div>
-    {imageChoices.length === 0 && <Link href="/settings/models" className="mt-2 block text-right text-xs text-white/60 underline">Add an image model</Link>}
-    {connectOwnerId&&!connectSource&&<button className="mt-2 text-xs text-white/60 underline" disabled={localBusy||modelSelectionBusy||isGenerating||Boolean(activeRun)||referenceImages.length>0||sequenceEnabled} onClick={()=>{setLocalSource(false);setConnectSource(true);sessionStorage.setItem("kavero-connect-source","computer");}}>Connected computers</button>}
-    {localSource&&<div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-white/60"><span>512 × 512 · 1 image · {promptText.length.toLocaleString()} / 1,000 characters</span>{!localRuntime.selectedReady&&!localRuntime.retained&&<button className="underline" onClick={()=>localRuntime.setChoosingModel(true)}>Prepare selected model</button>}</div>}
+  const modelControls = !showComposer || connectBusy ? null : (
+    <div role="group" aria-label="Generation models" className={cx(
+      "flex min-w-0 flex-wrap items-center gap-2",
+      connectSource && "fixed end-4 top-16 z-30 max-w-sm",
+      !connectSource && "pointer-events-auto me-auto flex-1",
+    )}>
+      <div className="flex min-w-0 items-center gap-2">
+        <ModelQuickPicker label="Image model" icon={RiImageLine} value={selectedImageChoice} options={imageChoices} emptyLabel={connectSource ? "Connected computer" : imageChoices.length ? "Choose model" : "Not set"} disabled={connectBusy || localBusy || switchingBlocked} onSelect={value => void chooseImageModel(value)} footer={<Link className="block border-t border-white/10 px-3 py-3 text-xs text-white/60 hover:text-white" href="/settings/models">Manage models & downloads</Link>}/>
+        {!connectSource && (!localSource || (!sequenceEnabled && (planOptions.length > 0 || activePlan))) && (
+          <ModelQuickPicker
+            label="Prompt assistant"
+            disabled={switchingBlocked}
+            icon={RiBrainLine}
+            value={activePlan || (localSource ? "" : modelProvider.settings?.selected.chatOrchestrationModelAlias ?? "")}
+            options={[
+              ...(!sequenceEnabled ? planOptions : []),
+              ...(localSource
+                ? [{ value: "off", label: "Local only", description: "Turn off cloud prompt assistance" }]
+                : activeChatModels.map(model => ({
+                    value: model.modelAlias, label: model.displayLabel, logo: model.providerLogoPath,
+                    disabledReason: sequenceEnabled && !model.capabilities.sequencePlanner.eligible ? "Unavailable for sequence planning" : undefined,
+                    description: model.providerLabel + (model.provider === "ollama" ? " · Local runtime" : " · API provider"),
+                  }))),
+            ]}
+            emptyLabel={planUnavailable ? "Reconnect ChatGPT" : "Optional"}
+            onSelect={async value => {
+              if (value === activePlan) return;
+              if (value.startsWith("plan:") || value === "off") {
+                setPlanChoice(value === "off" ? "" : value);
+                setPromptRefiner({ status: "idle", answers: [] });
+                return;
+              }
+              setModelSelectionBusy(true);
+              try {
+                const result = await modelProvider.saveSelection({ chatOrchestrationModelAlias: value });
+                if (result.ok) {
+                  if (!sequenceEnabled) setPlanChoice("");
+                  setPromptRefiner({ status: "idle", answers: [] });
+                }
+                setLocalSwitchError(result.ok ? null : result.message);
+              } catch { setLocalSwitchError("Could not select this model. Try again."); }
+              finally { setModelSelectionBusy(false); }
+            }}
+          />
+        )}
+        {!connectSource && (
+          <Link href="/settings/models" aria-label="Manage models" title="Manage models"
+            className="hidden size-8 shrink-0 place-items-center rounded-full sm:grid text-foreground-icon-secondary outline-none hover:bg-background-secondary-hover focus-visible:ring-2 focus-visible:ring-border-focus-ring">
+            <RiSettings4Line className="size-4" aria-hidden />
+          </Link>
+        )}
+      </div>
+    {connectOwnerId&&!connectSource&&<button type="button" className="text-caption-1-medium text-text-secondary hover:underline" disabled={localBusy||modelSelectionBusy||isGenerating||Boolean(activeRun)||referenceImages.length>0||sequenceEnabled} onClick={()=>{setLocalSource(false);setConnectSource(true);sessionStorage.setItem("kavero-connect-source","computer");}}>Connected computers</button>}
+    {localSource&&<div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-white/60"><span>512 × 512 · 1 image · {promptText.length.toLocaleString()} / 1,000 characters</span>{!localRuntime.selectedReady&&!localRuntime.retained&&<button type="button" className="underline" onClick={()=>localRuntime.setChoosingModel(true)}>Prepare selected model</button>}</div>}
     {localSwitchError && <p role="alert" className="mt-2 rounded-xl border border-amber-300/20 bg-black p-3 text-xs text-amber-200">{localSwitchError}</p>}
-  </div>;
+    </div>
+  );
   if(connectSource&&connectOwnerId)return <main className="h-svh w-full overflow-y-auto bg-background font-sans text-text-primary"><SiteNav activeLabel="Generate" ariaLabel="Generate navigation"/>{modelControls}<ConnectGenerationPanel ownerId={connectOwnerId} prompt={promptText} onPromptChange={setPromptText} onBusyChange={setConnectBusy}/></main>;
 
   return (
-    <FloatingTooltip.Provider className="bg-black/72 text-white">
-      {modelControls}
+    <>
       {localSource&&<LocalWorkspaceSetup runtime={localRuntime}/>}
-      <main className="relative min-h-svh w-full overflow-hidden bg-black font-sans text-white [isolation:isolate]">
+      <main className="relative min-h-svh w-full overflow-x-clip bg-black font-sans text-white [isolation:isolate]">
+      {Boolean(activeRun?.images.length) && !generationError && !isGenerating && (
+        <div aria-hidden className="pointer-events-none fixed inset-0 text-foreground-icon-secondary opacity-40 motion-safe:animate-in motion-safe:fade-in"
+          style={{
+            backgroundImage: "radial-gradient(circle, currentColor 0.85px, transparent 1px)",
+            backgroundSize: "24px 24px",
+            backgroundPosition: "center",
+            maskImage: "radial-gradient(ellipse 76% 66% at 50% 48%, currentColor 18%, transparent 100%)",
+          }} />
+      )}
       <div
         className="pointer-events-none fixed left-1/2 top-[25px] z-20 hidden h-px w-[min(880px,76vw)] -translate-x-1/2 bg-[linear-gradient(90deg,transparent,rgb(255_255_255_/_0.16),transparent)] blur-[0.5px] md:block"
         aria-hidden="true"
@@ -2849,30 +2822,27 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
 
       <SiteNav activeLabel="Generate" ariaLabel="Generate navigation" />
       {!localSource && saveRecovery.drafts.length > 0 && <div className="relative z-20 mx-auto mt-20 max-w-xl px-4">
-        <label className="block text-xs text-white/60">Recover unsaved results
-          <select aria-label="Recover unsaved results" disabled={isGenerating} value={cloudRun?.saveRecovery?.batchId ?? ""} onChange={event => {
-            const draft = saveRecovery.drafts.find(item => item.saveRecovery?.batchId === event.target.value);
-            if (draft) { setActiveRun(draft); setGenerationError(null); }
-          }} className="mt-1 w-full rounded-lg border border-white/10 bg-[#151515] px-3 py-2 text-white">
+        <label className="block text-caption-1-regular text-text-secondary">Recover unsaved results
+          <select aria-label="Recover unsaved results" disabled={isGenerating} value={saveRecovery.selectedKey} onChange={event => {
+            const draft = saveRecovery.restoreDraft(event.target.value);
+            if (draft) { history.cancel(); setActiveRun(draft); setGenerationError(null); }
+          }} className="mt-1 w-full rounded-lg border border-border-button-default bg-background-primary-default px-3 py-2 text-body-regular text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
             <option value="">Choose retained results ({saveRecovery.drafts.length})</option>
-            {saveRecovery.drafts.map(draft => <option key={draft.saveRecovery!.batchId} value={draft.saveRecovery!.batchId}>{draft.prompt.slice(0, 72)}</option>)}
+            {saveRecovery.drafts.map(draft => <option key={draft.key} value={draft.key}>{draft.prompt.slice(0, 72)}</option>)}
           </select>
         </label>
       </div>}
 
-      <motion.aside
-        className="fixed left-0 top-1/2 z-30 hidden h-[min(58svh,560px)] min-h-[360px] w-[224px] flex-col gap-2 p-1.5 text-white min-[920px]:flex xl:w-[248px]"
-        initial={false}
-        animate={{
-          x: generationActive ? -288 : 0,
-          y: "-50%",
-          opacity: generationActive ? 0 : 1,
-          pointerEvents: generationActive ? "none" : "auto",
-        }}
-        transition={generationTransition}
-        aria-label="Prompt library"
-      >
-        <div className={`${glassPanelClass} flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl`}>
+      {showComposer && !promptDialogMode && (
+        <CreationLibrary
+          collapsed={libraryCollapsed}
+          onCollapse={setLibraryCollapsed}
+          runs={visibleHistory}
+          history={history}
+          busy={history.opening || localBusy || modelSelectionBusy || sequenceExecution.status === "running" || sequenceExecution.status === "saving" || sequencePlannerState.status === "loading"}
+          onOpen={run => openHistory(run)}
+        >
+        <div className="flex h-72 min-h-0 flex-col overflow-hidden rounded-xl">
           <button
             className="m-1.5 grid min-h-[54px] grid-cols-[40px_minmax(0,1fr)] items-center gap-2 rounded-xl bg-white/[0.08] px-2 text-left text-white transition hover:bg-white/[0.12] disabled:cursor-wait disabled:opacity-55"
             type="button"
@@ -2992,192 +2962,10 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
           />
           <Search aria-hidden="true" className="text-white/82" size={17} />
         </label>
-      </motion.aside>
-
-
-
-      <motion.aside
-        className={`${glassPanelClass} fixed right-0 top-1/2 z-30 hidden w-16 flex-col items-center gap-2 rounded-l-2xl bg-black/35 px-2 py-3 min-[760px]:flex`}
-        initial={false}
-        animate={{
-          x: generationActive ? 96 : 0,
-          y: "-50%",
-          opacity: generationActive ? 0 : 1,
-          pointerEvents: generationActive ? "none" : "auto",
-        }}
-        transition={generationTransition}
-        aria-label="Generation controls"
-      >
-        <FloatingTooltip.Trigger
-          content="Search"
-          description="Find generated images, prompts, and reusable references."
-        >
-          <button className={railButtonClass} type="button" aria-label="Search">
-            <Search size={18} />
-          </button>
-        </FloatingTooltip.Trigger>
-        <div className="my-1 h-px w-8 bg-white/[0.08]" />
-        {railSettingDefinitions.map((definition) => {
-          const Icon = definition.icon;
-          const selected = getSelectedOption(definition);
-          const active = settingsOpen && activeSetting === definition.key;
-          const badge = settingBadges[definition.key][settings[definition.key]] ?? selected.label;
-          return (
-            <FloatingTooltip.Trigger
-              key={definition.key}
-              content={definition.tooltip}
-              description={`${definition.description} Current: ${selected.label}.`}
-            >
-              <button
-                className={`${railButtonClass} ${
-                  active
-                    ? "bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgb(255_255_255_/_0.08)]"
-                    : "text-white/82"
-                }`}
-                type="button"
-                aria-label={definition.tooltip}
-                aria-expanded={active}
-                onClick={() => {
-                  setActiveSetting(definition.key);
-                  setSettingsOpen((open) => (activeSetting === definition.key ? !open : true));
-                }}
-              >
-                <Icon size={18} />
-                <span
-                  className={`absolute bottom-0 right-0 max-w-[30px] truncate rounded-full border px-1.5 py-[1px] text-[9px] font-black leading-3 shadow-[0_6px_18px_rgb(0_0_0_/_0.35)] ${
-                    active
-                      ? "border-accent/45 bg-accent text-white"
-                      : "border-white/[0.08] bg-black/72 text-white/72"
-                  }`}
-                >
-                  {badge}
-                </span>
-              </button>
-            </FloatingTooltip.Trigger>
-          );
-        })}
-      </motion.aside>
-
-      {settingsOpen && (
-        <section
-          className="fixed right-[76px] top-1/2 z-40 hidden max-h-[min(78svh,720px)] w-[min(360px,calc(100vw-104px))] -translate-y-1/2 overflow-hidden rounded-2xl border border-white/[0.1] bg-black/45 text-white shadow-[0_28px_100px_rgb(0_0_0_/_0.58),inset_0_1px_0_rgb(255_255_255_/_0.08)] backdrop-blur-2xl min-[760px]:flex min-[760px]:flex-col"
-          aria-label={`${currentDefinition.label} options`}
-        >
-          <div className="border-b border-white/[0.08] bg-white/[0.045] px-4 py-3">
-            <div className="flex items-center gap-2">
-              <CurrentSettingIcon size={16} className="text-accent" />
-              <h2 className="text-[13px] font-extrabold">{currentDefinition.label}</h2>
-            </div>
-            <p className="mt-1 text-[11px] font-medium leading-4 text-white/48">
-              {currentDefinition.description}
-            </p>
-          </div>
-
-          <div className="min-h-0 overflow-y-auto p-3 [scrollbar-color:rgb(255_255_255_/_0.28)_transparent]">
-              {currentDefinition.key === "count" ? (
-                <div className="grid grid-cols-3 gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.045] p-3 shadow-[inset_0_1px_0_rgb(255_255_255_/_0.05)]">
-                  {currentDefinition.options.map((option) => {
-                    const selected = settings.count === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        className={`grid h-14 place-items-center rounded-xl border text-[15px] font-black transition ${
-                          selected
-                            ? "border-white/75 bg-white/[0.14] text-white shadow-[inset_0_1px_0_rgb(255_255_255_/_0.08)]"
-                            : "border-white/[0.1] bg-white/[0.035] text-white/60 hover:border-white/36 hover:bg-white/[0.07] hover:text-white"
-                        }`}
-                        type="button"
-                        onClick={() => setSettings((current) => ({ ...current, count: option.value }))}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : currentDefinition.key === "aspect" ? (
-                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.045] p-3 shadow-[inset_0_1px_0_rgb(255_255_255_/_0.05)]">
-                  <div className="grid gap-3 sm:grid-cols-[1fr_128px]">
-                    <div className="grid grid-cols-3 gap-2">
-                      {currentDefinition.options.map((option) => {
-                        const selected = settings.aspect === option.value;
-                        return (
-                          <button
-                            key={option.value}
-                            className={`grid h-[46px] place-items-center rounded-md border text-[10px] font-extrabold transition sm:text-[11px] ${
-                              selected
-                                ? "border-white/80 bg-white/[0.14] text-white"
-                                : "border-white/[0.16] bg-white/[0.045] text-white/62 hover:border-white/42 hover:text-white"
-                            }`}
-                            type="button"
-                            onClick={() => setSettings((current) => ({ ...current, aspect: option.value }))}
-                          >
-                            {option.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <div className="relative grid min-h-[118px] place-items-center overflow-hidden rounded-xl border border-white/[0.08] bg-[#1b2632]/80">
-                      <div className="absolute inset-0 bg-[linear-gradient(to_right,rgb(255_255_255_/_0.12)_1px,transparent_1px),linear-gradient(to_bottom,rgb(255_255_255_/_0.12)_1px,transparent_1px)] bg-[size:38px_38px]" />
-                      <div
-                        className="relative rounded border-2 border-white/78 bg-white/[0.08] shadow-[0_0_0_1px_rgb(0_0_0_/_0.25)]"
-                        style={{ aspectRatio: getSelectedOption(currentDefinition).preview ?? "1 / 1", width: "74px" }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid gap-2">
-                  {currentDefinition.options.map((option) => {
-                    const selected = settings[currentDefinition.key] === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        className={`grid grid-cols-[1fr_20px] items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition ${
-                          selected
-                            ? "border-white/18 bg-white/[0.11] text-white"
-                            : "border-white/[0.07] bg-white/[0.035] text-white/64 hover:bg-white/[0.07] hover:text-white"
-                        }`}
-                        type="button"
-                        onClick={() => setSettings((current) => {
-                          if (currentDefinition.key !== "model") return { ...current, [currentDefinition.key]: option.value };
-                          const selectedModel = getBrowserImageModelByLegacyId(option.value);
-                          if (selectedModel) void modelProvider.saveSelection({ imageGenerationModelAlias: selectedModel.modelAlias });
-                          const normalized = normalizeBrowserImageUiSettings({
-                            model: current.model,
-                            count: Number(current.count),
-                            aspectRatio: current.aspect,
-                            imageSize: current.quality,
-                            reasoning: current.thinking,
-                            quality: current.providerQuality,
-                            background: current.background as "auto" | "opaque" | "transparent",
-                          }, option.value, "standalone-generate");
-                          return {
-                            ...current,
-                            model: normalized.model,
-                            count: String(normalized.count),
-                            aspect: normalized.aspectRatio,
-                            quality: normalized.imageSize,
-                            thinking: normalized.reasoning,
-                            providerQuality: normalized.quality ?? "auto",
-                            background: normalized.background ?? "auto",
-                          };
-                        })}
-                      >
-                        <span>
-                          <span className="block text-[12px] font-extrabold">{option.label}</span>
-                          <span className="block text-[11px] font-medium leading-4 text-white/45">
-                            {option.description}
-                          </span>
-                        </span>
-                        {selected && <Check size={15} className="text-accent" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-          </div>
-        </section>
+        </CreationLibrary>
       )}
+
+
 
       {promptDialogMode && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/34 px-4 backdrop-blur-sm">
@@ -3531,11 +3319,25 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       )}
 
       <section
-        className="relative z-10 flex min-h-svh flex-col items-center justify-center px-5 pb-36 pt-24 text-center sm:pb-40 md:px-16"
+        className={cx("relative z-10 flex min-h-svh flex-col items-center justify-center px-4 pt-20 text-center",
+          !showComposer ? "pb-6" : "pb-64 sm:pb-52",
+          showComposer && !libraryCollapsed && (sequenceEnabled || browsingResults) && "min-[920px]:px-56 xl:px-62")}
         aria-label="Generate image prompt"
       >
-        {!localSource && !connectSource && <SubmissionRecoveryPanel records={submissions.records} statuses={submissions.statuses} busy={submissions.busy} error={submissions.error}
-          onCheck={key => void submissions.check(key)} onRecover={key => void submissions.recover(key)} />}
+        {history.opening && <p role="status" className="p-2 text-body-regular text-text-secondary">Opening saved images...</p>}
+        {history.openError && <p role="alert" className="p-2 text-body-regular text-text-error-primary">{history.openError}</p>}
+        {queueOwner && <GenerationQueue queue={queue} busy={isGenerating || history.opening || sequenceExecution.status === "running" || sequenceExecution.status === "saving"}
+          open={run => {
+            if (generationActionLock.current || !saveRecovery.isCurrentOwner(queueOwner)) return;
+            history.cancel();
+            setActiveRun(run);
+            setGenerationError(null);
+            setRequestedFocusedImageId(null);
+            setGenerationHistory(rows => [run, ...rows.filter(row => row.id !== run.id)].slice(0, 10));
+          }} />}
+        {!localSource && !connectSource && <SubmissionRecoveryPanel key={saveRecovery.owner} ownerId={saveRecovery.owner} records={submissions.records.filter(record =>
+          !queue.jobs.some(job => job.client_key === record.clientRunId && ["queued", "generating", "saving"].includes(job.state)))} statuses={submissions.statuses} busy={submissions.busy} error={submissions.error}
+          onCheck={submissions.check} inspect={submissions.inspect} onRecover={key => { history.cancel(); void submissions.recover(key); }} />}
         <AnimatePresence mode="wait">
           {generationActive ? (
             <motion.div
@@ -3548,50 +3350,71 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
             >
               <GenerationResultsWorkspace
                 run={activeRun}
+                allowVariations={!localSource}
+                canvasOwner={localSource && !localArchive && localRuntime.ready?.ownerId !== libraryOwner.ownerId ? null : libraryOwner.ownerId}
+                onInspect={setInspecting}
+                withComposer={browsingResults}
                 isGenerating={isGenerating}
                 loadingPhrase={localSource ? localProgressMessage(localRuntime.job,localRuntime.reconnecting,localRuntime.ready) : loadingPhrase}
                 error={generationError}
                 sourcePrompt={localSource ? localRuntime.requestPrompt : undefined}
-                actionsSlot={localSource ? <LocalWorkspaceActions runtime={localRuntime}/> : cloudRun ? <GenerationSaveControls run={cloudRun} ownerId={saveRecovery.owner} onChange={saveRecovery.updateRun} retentionError={saveRecovery.retentionError}/> : undefined}
+                actionsSlot={localArchive ? undefined : localSource ? <LocalWorkspaceActions runtime={localRuntime}/> : cloudRun ? <GenerationSaveControls run={cloudRun} ownerId={saveRecovery.owner} onChange={saveRecovery.updateRun} retentionError={saveRecovery.retentionError}/> : undefined}
                 canStartNew={!localSource || !localRuntime.retained || localRuntime.terminal}
                 errorAction={!localSource && localEnabled && availableLocalModels.length>0 && !modelProvider.settings?.selected.imageGenerationModelAlias ? <button type="button" className="mt-4 rounded-xl border border-white/20 px-4 py-3 text-sm text-white hover:bg-white/10" onClick={() => chooseLocalSource()}>Use a local image model</button> : undefined}
                 onStartNewPrompt={startNewPrompt}
                 onEditImage={editGeneratedImage}
                 iterationRuns={activeIterationRuns}
                 requestedFocusedImageId={requestedFocusedImageId}
-                onSelectRun={(run) => {
-                  setRequestedFocusedImageId(run.images[0]?.id ?? null);
-                  setActiveRun(run);
-                }}
+                onSelectRun={run => openHistory(run, true)}
               />
             </motion.div>
           ) : (
             <motion.div
               key="generate-hero"
+              className="w-full min-w-0"
               initial={{ opacity: 0, y: 10, scale: 0.99 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -16, scale: 0.965, filter: "blur(8px)" }}
               transition={generationTransition}
             >
-              <h1 className="m-0 text-[clamp(76px,11vw,176px)] font-light leading-none tracking-normal text-white drop-shadow-[0_24px_80px_rgb(0_0_0_/_0.45)]">
+              {!sequenceEnabled && <><h1 className="m-0 text-[clamp(76px,11vw,176px)] font-light leading-none tracking-normal text-white drop-shadow-[0_24px_80px_rgb(0_0_0_/_0.45)]">
                 {brand.name}
               </h1>
               <p className="mt-4 text-[clamp(17px,1.35vw,24px)] font-semibold tracking-normal text-white/88 sm:mt-5">
                 Start by describing your picture
-              </p>
-              {!localSource&&<SequenceToggle enabled={sequenceEnabled} onToggle={setSequenceMode} />}
+              </p></>}
+
+              {!localSource && (
+                <div role="group" aria-label="Creation mode" className="mx-auto mt-5 flex w-fit items-center gap-1 rounded-full border border-border-button-default bg-background-primary-default/40 p-1 backdrop-blur-xl">
+                  {[false, true].map(sequence => (
+                    <Button key={String(sequence)} size="small" variant="secondary"
+                      leadingIcon={sequence ? RiStackLine : RiImageLine}
+                      aria-pressed={sequenceEnabled === sequence}
+                      disabled={switchingBlocked}
+                      className={cx("h-8 rounded-full border-transparent bg-transparent text-text-secondary shadow-none",
+                        sequenceEnabled === sequence && "bg-accent-light text-accent-300 hover:bg-accent-light")}
+                      onClick={() => { if (sequence !== sequenceEnabled) setSequenceMode(sequence); }}>
+                      {sequence ? "Sequence" : "Image"}
+                    </Button>
+                  ))}
+                  <Link aria-label="Model settings" href="/settings/models"
+                    className="ms-auto rounded-lg p-2 text-foreground-icon-secondary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring sm:hidden">
+                    <RiSettings4Line className="size-4" />
+                  </Link>
+                </div>
+              )}
               {!localSource&&showSequenceSuggestion ? (
                 <button
                   type="button"
                   className="mx-auto mt-2 block text-[11px] font-bold text-accent/88 underline decoration-accent/35 underline-offset-4 hover:text-white"
-                  onClick={() => setSequenceMode(true)}
+                  disabled={switchingBlocked} onClick={() => setSequenceMode(true, true)}
                 >
                   This sounds like an ordered set. Enable Sequence?
                 </button>
               ) : null}
               {sequenceEnabled ? (
                 <div className="mx-auto mt-3 flex justify-center">
-                  <button ref={sequenceImportButtonRef} type="button" className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-bold text-white/80 disabled:opacity-40" disabled={!supportsReferenceImages || referenceImages.length >= referenceImageLimit || sequenceExecution.status !== "idle"} onClick={() => setSequenceImportOpen(true)}>
+                  <button ref={sequenceImportButtonRef} type="button" className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-bold text-white/80 disabled:opacity-40" disabled={switchingBlocked || !supportsReferenceImages || referenceImages.length >= referenceImageLimit || frozen} onClick={() => setSequenceImportOpen(true)}>
                     <FileText size={15} /> Import PDF pages or image carousel
                   </button>
                 </div>
@@ -3603,23 +3426,26 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
                   plannerLabel={selectedChatModel?.displayLabel ?? "No planner selected"}
                   plannerEligible={sequencePlannerEligible}
                   callsUsed={sequencePlannerCalls}
-                  onRequestPlan={() => void requestSequencePlan()}
+                  planningBlocked={!plannerReady || switchingBlocked}
+                  approvalBlocked={!promptText.trim() || !plannerReady || switchingBlocked}
+                  imageModelReady={imageModelReady}
+                  onRequestPlan={() => void sequenceAction(() => requestSequencePlan())}
                   onChangePlan={handleSequencePlanChange}
-                  onApprove={() => setSequencePlannerState((current) => current.status === "review" ? { ...current, approved: true } : current)}
+                  onApprove={() => !switchingBlocked && promptText.trim() && plannerReady && setSequencePlannerState((current) => current.status === "review" ? { ...current, approved: true } : current)}
                   onMoveReference={moveSequenceReference}
                   onChangeReferenceRole={changeSequenceReferenceRole}
                   onRemoveReference={removeSequenceReference}
                   execution={sequenceExecution}
-                  onExecute={() => void executeApprovedSequence()}
+                  onExecute={() => void sequenceAction(() => executeApprovedSequence())}
                   onCancel={cancelSequenceExecution}
-                  onResume={() => void resumeSequence()}
-                  onRegenerate={(action) => void regenerateSequence(action)}
-                  onReplaceReference={(referenceId, file) => void replaceSequenceReferenceImage(referenceId, file)}
-                  onKeepPrevious={() => void keepPreviousSequenceImages()}
-                  onRecover={() => void recoverSequence()}
+                  onResume={() => void sequenceAction(() => resumeSequence())}
+                  onRegenerate={(action) => void sequenceAction(() => regenerateSequence(action))}
+                  onReplaceReference={(referenceId, file) => void sequenceAction(() => replaceSequenceReferenceImage(referenceId, file))}
+                  onKeepPrevious={() => void sequenceAction(() => keepPreviousSequenceImages())}
+                  onRecover={() => void sequenceAction(() => recoverSequence())}
                 />
               ) : null}
-              {generationHistory.length > 0 ? (
+              {visibleHistory.length > 0 && !sequenceEnabled && !localBusy ? (
                 <button
                   className="mx-auto mt-5 inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.055] px-4 text-[12px] font-extrabold text-white/72 transition hover:bg-white/[0.1] hover:text-white"
                   type="button"
@@ -3683,7 +3509,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
       <AnimatePresence>
         {isDraggingReference && (
           <motion.div
-            className={`${glassPanelClass} pointer-events-none fixed bottom-5 left-1/2 z-50 grid w-[min(calc(100vw-28px),860px)] min-h-[112px] -translate-x-1/2 place-items-center rounded-2xl border-accent/45 bg-black/72 text-center backdrop-blur-2xl min-[920px]:bottom-8 min-[920px]:w-[min(calc(100vw-360px),960px)] xl:w-[min(calc(100vw-520px),1080px)]`}
+            className={`${glassPanelClass} pointer-events-none fixed bottom-5 left-1/2 z-50 grid w-[min(calc(100vw-28px),860px)] min-h-[112px] -translate-x-1/2 place-items-center rounded-2xl border-accent/45 bg-black/72 text-center backdrop-blur-2xl min-[920px]:bottom-8 ${libraryCollapsed ? "min-[920px]:w-[min(calc(100vw-64px),1040px)]" : "min-[920px]:w-[calc(100vw-448px)] xl:w-[min(calc(100vw-496px),1040px)]"}`}
             initial={{ opacity: 0, scale: 0.96, filter: "blur(10px)" }}
             animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
             exit={{ opacity: 0, scale: 0.98, filter: "blur(8px)" }}
@@ -3709,7 +3535,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         )}
       </AnimatePresence>
 
-      {(!hidePromptComposerDuringGeneration || !generationActive) && (
+      {showComposer && (
         <>
           <input
             ref={referenceFileInputRef}
@@ -3722,33 +3548,6 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
             onChange={(event) => void handleReferenceInputChange(event)}
           />
 
-          <AnimatePresence>
-            {isPromptComposerCollapsed && (
-              <motion.button
-                className={`${glassPanelClass} fixed bottom-8 left-1/2 z-50 inline-flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-2 text-[11px] font-extrabold uppercase tracking-[0.08em] text-white/76 shadow-[0_16px_56px_rgb(0_0_0_/_0.5)] transition hover:border-accent/35 hover:bg-white/[0.075] hover:text-white`}
-                type="button"
-                aria-label="Show prompt composer"
-                initial={{ opacity: 0, y: 18, scale: 0.92, filter: "blur(8px)" }}
-                animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-                exit={{ opacity: 0, y: 14, scale: 0.94, filter: "blur(8px)" }}
-                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                onMouseEnter={() => setIsComposerRaised(true)}
-                onFocus={() => setIsComposerRaised(true)}
-                onClick={() => setIsComposerRaised(true)}
-              >
-                <span className="relative grid h-5 w-5 place-items-center rounded-full bg-accent/24 text-accent">
-                  <motion.span
-                    className="absolute inset-0 rounded-full bg-accent/20"
-                    animate={{ scale: [1, 1.35, 1], opacity: [0.42, 0.12, 0.42] }}
-                    transition={{ duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
-                  />
-                  <ChevronDown className="rotate-180" size={13} />
-                </span>
-                Prompt
-              </motion.button>
-            )}
-          </AnimatePresence>
-
           <PromptComposer
             aria-label="Generate image prompt composer"
             ariaLabel="Prompt"
@@ -3756,30 +3555,24 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
             onValueChange={handlePromptTextChange}
             onSubmit={handlePrimarySubmit}
             isLoading={isGenerating || sequencePlannerState.status === "loading"}
-            submitDisabled={localSource && (localRuntime.busy || Boolean(localRuntime.job) || (!localRuntime.retained && (!localRuntime.selectedReady || Boolean(localRuntime.promptError))))}
-            textareaProps={localSource ? {readOnly:localRuntime.retained} : undefined}
+            submitDisabled={(sequenceEnabled ? switchingBlocked || (!needsNewDraft && !plannerReady) : queue.paused || referenceConflict) || localSource && (localRuntime.busy || Boolean(localRuntime.job) || (!localRuntime.retained && (!localRuntime.selectedReady || Boolean(localRuntime.promptError))))}
+            textareaProps={localSource ? {readOnly:localRuntime.retained} : { readOnly: editingBlocked }}
             onDragEnter={handleReferenceDragEnter}
             onDragOver={handleReferenceDragOver}
             onDragLeave={handleReferenceDragLeave}
             onDrop={handleReferenceDrop}
-            onMouseEnter={() => setIsComposerRaised(true)}
-            onMouseLeave={(event) => {
-              if (
-                generationActive &&
-                !composerHasDraft &&
-                !event.currentTarget.contains(document.activeElement)
-              ) {
-                setIsComposerRaised(false);
-              }
-            }}
-            onFocus={() => setIsComposerRaised(true)}
-            onBlur={(event) => {
-              if (!composerHasDraft && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                setIsComposerRaised(false);
-              }
-            }}
-            placeholder="Describe a picture..."
-            maxHeight={hasPromptRefinerPanel ? 120 : 240}
+            controlsSlot={modelControls}
+            settingsSlot={<>
+              {!localSource && <GenerationSettings sequence={sequenceEnabled} locked={editingBlocked} key={settingsModel.legacyModelId + String(sequenceEnabled)} model={settingsModel} settings={settings}
+                onSelect={(key, value) => {
+                  if (settings[key] === value || editingBlocked) return;
+                  imageTouched.current = true;
+                  invalidateSequenceApproval();
+                  setSettings(current => ({ ...current, [key]: value }));
+                }} />}
+            </>}
+            placeholder={sequenceEnabled ? "Describe the sequence you want to create..." : "Describe a picture..."}
+            maxHeight={hasPromptRefinerPanel ? 120 : "min(22dvh, 240px)"}
             attachmentsSlot={localSource && localRuntime.promptError && promptText.length>1000 ? <p role="alert" className="px-4 py-2 text-xs text-amber-200">{localRuntime.promptError}</p> :
               hasComposerTopPanel ? (
                 <div className="grid min-w-0 gap-2">
@@ -3836,7 +3629,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
                                     : "text-white/38"
                             }`}
                           >
-                            {uploadMessage || `${activeModelOption.label} limit`}
+                            {referenceConflict ? "Choose a compatible model or remove references" : uploadMessage || `${activeModelOption.label} limit`}
                           </span>
                         </span>
                       </div>
@@ -3844,7 +3637,7 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
                         <button
                           className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/56 transition hover:bg-white/[0.08] hover:text-white"
                           type="button"
-                          aria-label="Remove all reference images"
+                          aria-label="Remove all reference images" disabled={editingBlocked}
                           onClick={clearReferenceImages}
                         >
                           <X size={15} />
@@ -3856,13 +3649,8 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
               ) : undefined
             }
             classNames={{
-              root: `${glassPanelClass} fixed bottom-5 left-1/2 z-40 grid w-[min(calc(100vw-28px),860px)] -translate-x-1/2 grid-cols-[44px_minmax(0,1fr)_auto] overflow-hidden rounded-2xl bg-[linear-gradient(90deg,rgb(70_70_70_/_0.34),rgb(12_12_12_/_0.34))] shadow-[0_28px_100px_rgb(0_0_0_/_0.62),inset_0_1px_0_rgb(255_255_255_/_0.065)] backdrop-blur-2xl transition-[transform,opacity,filter] duration-500 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] min-[920px]:bottom-8 min-[920px]:w-[min(calc(100vw-360px),960px)] sm:grid-cols-[48px_minmax(0,1fr)_auto] xl:w-[min(calc(100vw-520px),1080px)] ${
-                generationActive
-                  ? isPromptComposerCollapsed
-                    ? "pointer-events-none translate-y-[132px] scale-[0.94] opacity-0 blur-sm"
-                    : "translate-y-0 opacity-100 saturate-100"
-                  : "translate-y-0"
-              } ${
+              root: `${glassPanelClass} fixed bottom-5 left-1/2 z-40 flex w-[min(calc(100vw-28px),860px)] -translate-x-1/2 flex-col overflow-hidden rounded-2xl bg-[linear-gradient(90deg,rgb(70_70_70_/_0.34),rgb(12_12_12_/_0.34))] shadow-[0_28px_100px_rgb(0_0_0_/_0.62),inset_0_1px_0_rgb(255_255_255_/_0.065)] backdrop-blur-2xl transition-[transform,opacity,filter] duration-500 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] min-[920px]:bottom-8 ${libraryCollapsed ? "min-[920px]:w-[min(calc(100vw-64px),1040px)]" : "min-[920px]:w-[calc(100vw-448px)] xl:w-[min(calc(100vw-496px),1040px)]"}`,
+              fields: `relative grid grid-cols-[44px_minmax(0,1fr)_auto] sm:grid-cols-[48px_minmax(0,1fr)_auto] ${
                 hasComposerTopPanel
                   ? "[grid-template-rows:auto_minmax(0,1fr)_auto]"
                   : "[grid-template-rows:minmax(0,1fr)_auto]"
@@ -3881,12 +3669,12 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
                 }`,
               submitButton: `inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent/60 px-0 text-blue-50 shadow-[0_10px_26px_rgb(105_101_253_/_0.24),inset_0_1px_0_rgb(255_255_255_/_0.18)] transition hover:bg-accent disabled:cursor-wait disabled:opacity-80 ${
                 isGenerating ? "bg-accent ring-2 ring-accent/24" : ""
-              } pointer-events-auto`,
-              submitLabel: "sr-only",
+              } pointer-events-auto shrink-0 xl:w-auto xl:gap-2 xl:px-4`,
+              submitLabel: "hidden xl:inline text-body-medium",
               desktopSubmitIcon: "grid",
               mobileSubmitIcon: "sm:hidden",
             }}
-            leadingAction={localSource ? undefined : {
+            leadingAction={localSource || editingBlocked ? undefined : {
               label: supportsReferenceImages ? "Upload reference images" : `${activeModelOption.label} is text-to-image only`,
               icon: <ImageIcon size={17} />,
               onClick: () => supportsReferenceImages
@@ -3894,17 +3682,17 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
                 : setUploadMessage(`${activeModelOption.label} is text-to-image only and does not accept reference images.`),
             }}
             actions={
-              localSource || hasPromptRefinerPanel
+              (localSource && !activePlan) || editingBlocked || hasPromptRefinerPanel
                 ? []
                 : [
                     {
-                      label: "Refine prompt",
+                      label: activePlan ? "Refine with ChatGPT" : "Refine prompt",
                       icon: <WandSparkles size={21} />,
                       onClick: () => void requestPromptRefinement([]),
                     },
                   ]
             }
-            submitLabel={sequenceEnabled ? (sequencePlannerState.status === "loading" ? "Planning sequence" : "Plan sequence") : (isGenerating ? "Generating" : "Generate")}
+            submitLabel={sequenceEnabled ? (sequencePlannerState.status === "loading" ? "Planning sequence" : needsNewDraft ? "New sequence" : "Plan sequence") : (isGenerating ? "Generating" : "Generate")}
             submitIcon={<SubmitGlyph isGenerating={isGenerating || sequencePlannerState.status === "loading"} />}
           />
         </>
@@ -3919,6 +3707,6 @@ export function GeneratePage({ localEnabled = false, connectOwnerId }: { localEn
         ) : null}
       </AnimatePresence>
       </main>
-    </FloatingTooltip.Provider>
+    </>
   );
 }

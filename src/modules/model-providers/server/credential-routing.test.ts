@@ -22,8 +22,8 @@ describe("model credential routing", () => {
   it.each([
     ["kavero-chat-orchestration-default", "google-gemini"],
     ["kavero-image-generation-default", "google-gemini"],
-    ["kavero-chat-openai-gpt-5-6", "openai"],
-    ["kavero-chat-groq-example", "groq"],
+    ["kavero-chat-openai-gpt-5-6-sol", "openai"],
+    ["kavero-chat-groq-gpt-oss-20b", "groq"],
   ] as const)("resolves user credentials for %s", async (modelAlias, providerKeyId) => {
     const credentials = { apiKey: `${providerKeyId}-012345678901234567890` };
     getCredentials.mockResolvedValue(credentials);
@@ -54,7 +54,7 @@ describe("model credential routing", () => {
       resolveModelCredentials(
         {
           userId: "user-1",
-          modelAlias: "kavero-chat-openai-gpt-5-6",
+          modelAlias: "kavero-chat-openai-gpt-5-6-sol",
           slot: "chatOrchestration",
           credentialMode: "env-or-user",
         },
@@ -73,7 +73,7 @@ describe("model credential routing", () => {
     const result = await resolveModelCredentials(
       {
         userId: "user-1",
-        modelAlias: "kavero-chat-groq-example",
+        modelAlias: "kavero-chat-groq-gpt-oss-20b",
         slot: "chatOrchestration",
         credentialMode: "user-required",
       },
@@ -280,7 +280,7 @@ describe("model credential routing", () => {
     const result = await resolveModelCredentials(
       {
         userId: "user-1",
-        modelAlias: "kavero-chat-openai-gpt-5-6",
+        modelAlias: "kavero-chat-openai-gpt-5-6-sol",
         slot: "chatOrchestration",
         credentialMode: "env-or-user",
       },

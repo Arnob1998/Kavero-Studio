@@ -64,6 +64,7 @@ RUN corepack enable \
     librsvg2-2 \
   && rm -rf /var/lib/apt/lists/*
 
+COPY --from=build --chown=node:node /app/scripts/storage-restore.mjs ./scripts/storage-restore.mjs
 COPY --from=build --chown=node:node /app/package.json ./package.json
 COPY --from=build --chown=node:node /app/pnpm-lock.yaml ./pnpm-lock.yaml
 COPY --from=build --chown=node:node /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
@@ -81,8 +82,8 @@ COPY --from=build --chown=node:node /app/scripts/local-generation/install/qwen-q
 COPY --from=build --chown=node:node /app/scripts/local-generation/install/qwen-research-audit.json ./scripts/local-generation/install/qwen-research-audit.json
 COPY --from=build --chown=node:node /app/scripts/local-generation/notices/qwen-research-v1/ ./scripts/local-generation/notices/qwen-research-v1/
 
-RUN mkdir -p /data/kavero-storage \
-  && chown node:node /data/kavero-storage
+RUN mkdir -p /data/kavero-storage /data/kavero-chatgpt \
+  && chown node:node /data/kavero-storage /data/kavero-chatgpt
 
 USER node
 
