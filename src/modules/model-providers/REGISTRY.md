@@ -12,7 +12,7 @@ Select a connected model in Settings. Open the registry, choose the operation an
 
 ## Server configuration
 
-Apply `supabase/migrations/202612270002_model_verifications.sql` for an existing installation. Fresh schema and both bootstrap scripts include it. Only the service role can access the receipt table. It stores a scoped identifier, the current quote and the validated receipt. No raw key, user image or provider response is stored there.
+Apply [the model verification migration](../../../supabase/migrations/202612270002_model_verifications.sql) for an existing installation. Fresh schema and both bootstrap scripts include it. Only the service role can access the receipt table. It stores a scoped identifier, the current quote and the validated receipt. No raw key, user image or provider response is stored there.
 
 Set `KAVERO_MODEL_DEPLOYMENTS` on the server and any separate workers. Each selected alias needs an immutable revision and a deployment identifier. Personal probes also need a positive operator estimate in USD per request. The following numbers illustrate the format. Replace them using current provider prices, including the size and input costs of profiles you offer.
 
@@ -47,26 +47,21 @@ Combine the successful JSON receipt arrays into a single array in `KAVERO_MODEL_
 
 ## What a pass demonstrates
 
-| Operation | Evidence required |
-| --- | --- |
-| `plan` | Schema-valid two-frame plan. Image-assisted plans must also identify randomized colors in order. |
-| `text-to-image`, `canvas` | Each variant returns one decoded, varied image with the requested dimensions or aspect and resolution range. OpenAI and Azure background checks inspect alpha. |
-| Reference editing | The render preserves the hidden colors in every generated panel while replacing a black stripe. Returning the input unchanged fails. |
-| `canvas-white`, `canvas-black`, `canvas-auto` | A distinct subject and a flat border of the requested color for Canvas background removal. |
-| `segment-plan`, `auto-segment` | Separate checks for identifying the target and isolating it in place while removing surrounding content. Both need one reference. |
+A pass covers the checked operation, settings and environment. It cannot establish aesthetic quality, general prompt adherence or the maximum context window.
 
-Sequence approval and start also require a checked default single-image renderer. Generate checks the actual frame settings and checks queued work again at execution. The tests cover up to four PNG, JPEG or WebP inputs in order, subject to model limits. Image editing requires a compatible adapter. Cutout checks with references, unobservable reasoning or non-default quality effects, and untested formats remain blocked. A successful probe establishes the checked properties only. It cannot establish aesthetic quality, general prompt adherence or a maximum context window.
+| Question | Start here |
+| --- | --- |
+| Which model is selected? | [Registry](./registry.ts) and [image catalog](./image-capabilities.ts) |
+| Does this request have matching evidence? | [Operation evidence](./server/operation-evidence.ts) and [account receipts](./server/account-evidence.ts) |
+| What does the check send and validate? | [Managed probe](../generation/services/managed-probe.ts), [personal probe](../generation/services/personal-probe.ts) and [output validation](./server/verification.ts) |
+| Where are Generate and Canvas image responses checked? | [Provider output](./server/provider-output.ts) |
 
 ## Local models and maintenance
 
-The Hugging Face inspector reports metadata without executing supplied code. Only pinned, compatible packages can reach worker startup. A cache miss requires a bounded 512 × 512 render. The PNG must decode and contain varying color. SQLite stores the digest with the package, device, driver, backend, Node version and probe version. A lease serializes setup checks. The prompt cap counts UTF-16 code units. Input and output token limits remain unknown.
-
-Start with `registry.ts` for facts, `server/operation-evidence.ts` for matching, `server/account-evidence.ts` for account receipts and `../generation/services/managed-probe.ts` for controlled invocations. Run `pnpm run check:capabilities`, `pnpm run check:quality` and `node scripts/verify-generation-save-sql.mjs`. The disposable browser drill uses a separate local gateway probe before counting generation traffic. No fixture verifies a live provider, real GPU or billing.
+See [local model setup](../../../documentation/local-models.md) and [device checks](../../../scripts/local-generation/capability.mjs). Run `pnpm run check:capabilities` for local regression coverage. Verify real hardware, provider behavior and billing separately.
 
 ## Concurrent personal checks
 
-A confirmation is valid for five minutes. The latest quote replaces earlier quotes for the same account and verification scope. After capacity becomes available, one database update checks the token, price, expiry and empty receipt before claiming the check. The pending receipt reserves that scope for five minutes and grants no generation capability. Only the matching unexpired attempt can publish evidence.
+Use the latest quote. After a failure or expiry, request a fresh quote and confirm it explicitly. An upstream request may still incur charges after a local timeout. Keep application clocks synchronized.
 
-After failure or expiry, request a fresh quote and confirm it explicitly. A late response cannot replace another attempt. An upstream request may still run or incur charges after a local timeout. Keep application clocks synchronized.
-
-Run `pnpm run check:model-races` with Docker available to test the receipt store against disposable PostgreSQL and PostgREST instances. This is separate from the fast quality checks and makes no provider requests.
+Run `pnpm run check:model-races` with Docker for concurrent confirmations and stale responses. This uses disposable PostgreSQL and PostgREST instances and makes no provider requests.

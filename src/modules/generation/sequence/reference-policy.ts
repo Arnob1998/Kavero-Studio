@@ -1,6 +1,7 @@
 import type {
   SequenceFrame,
   SequenceFrameId,
+  SequencePlanRevision,
   SequenceOutputLineage,
   SequenceReference,
   SequenceReferenceId,
@@ -22,6 +23,31 @@ export type SelectedSequenceReference = Readonly<{
   id: SequenceReferenceId | string;
   tier: "frame-specific" | "canonical" | "prior-accepted-frame";
 }>;
+
+export function sequenceFrameInputs(
+  plan: SequencePlanRevision,
+  frame: SequenceFrame,
+  outputs: readonly SequenceOutputLineage[],
+  maximumReferences: number,
+) {
+  const selected = selectSequenceReferences({
+    frame, frames: plan.frames, references: plan.references, outputs, maximumReferences,
+  });
+  return {
+    selected,
+    referenceIds: selected.filter(item => item.kind === "reference").map(item => item.id),
+    sourceOutputIds: selected.filter(item => item.kind === "prior-output").map(item => item.id),
+    matches(images: readonly { id: string; mimeType: string }[]) {
+      return images.length === selected.length && selected.every((item, index) => {
+        const image = images[index];
+        if (item.id !== image.id) return false;
+        // Continuity images get their format from the loaded result, not the plan.
+        return item.kind === "prior-output"
+          || plan.references.find(reference => reference.id === item.id)?.source.mimeType === image.mimeType;
+      });
+    },
+  };
+}
 
 export function selectSequenceReferences(input: {
   frame: SequenceFrame;

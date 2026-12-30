@@ -6,6 +6,18 @@ const browserStores = persistence + "(pending-output-store|submission-store)\\.t
 module.exports = {
   forbidden: [
     {
+      name: "studio-does-not-import-cloud-operations",
+      severity: "error",
+      comment: "Keep hosted account controls and analytics in Kavero Cloud. Use Studio's deployment and provider interfaces.",
+      from: { path: "^src/" },
+      to: {
+        path: [
+          "^(?:src|@)/lib/(?:cloud-safety|cloud-telemetry|admin/(?:accounts|authorization))(?:/|\\.|$)",
+          "(?:^|/node_modules/|^node_modules/)posthog-(?:js|node)(?:/|$)",
+        ],
+      },
+    },
+    {
       name: "no-runtime-cycles",
       severity: "error",
       comment: "Extract the shared contract or pass a dependency into the caller.",

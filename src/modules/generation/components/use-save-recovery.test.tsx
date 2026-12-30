@@ -63,3 +63,70 @@ it("ignores a late save update with the right batch but a different submission o
   hook.result.current.updateRun(run);
   expect(change).toHaveBeenCalledExactlyOnceWith(run);
 });
+
+function pendingDraft(ownerId: string, submissionId: string) {
+  return { ownerId, submissionId, prompt: submissionId, images: [{ id: "image" }] } as GenerationRun;
+}
+
+it("keeps a newly retained draft when an older focus refresh finishes last", async () => {
+  const draft = pendingDraft("owner-a", "landscape");
+  const change = vi.fn();
+  const hook = renderHook(({ run }) => useSaveRecovery(true, run, change), {
+    initialProps: { run: null as GenerationRun | null },
+  });
+  await waitFor(() => expect(hook.result.current.owner).toBe("owner-a"));
+  const early = Promise.withResolvers<GenerationRun[]>();
+  mocks.load.mockReturnValueOnce(early.promise).mockResolvedValueOnce([draft]);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(mocks.load).toHaveBeenCalledTimes(2);
+  hook.rerender({ run: draft });
+  await waitFor(() => expect(hook.result.current.drafts).toHaveLength(1));
+  await act(async () => { early.resolve([]); });
+  expect(hook.result.current.restoreDraft("landscape")).toMatchObject({ prompt: "landscape" });
+});
+
+it("keeps the picker stable on refresh and reloads each returning account's own draft", async () => {
+  const a = pendingDraft("owner-a", "mountains");
+  const b = pendingDraft("owner-b", "sea");
+  mocks.load.mockImplementation(async (owner: string) => owner === "owner-a" ? [a] : [b]);
+  const hook = renderHook(() => useSaveRecovery(true, null, vi.fn()));
+  await waitFor(() => expect(hook.result.current.drafts).toEqual([{ key: "mountains", prompt: "mountains" }]));
+
+  const refresh = Promise.withResolvers<GenerationRun[]>();
+  mocks.load.mockReturnValueOnce(refresh.promise);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(hook.result.current.restoreDraft("mountains")).toMatchObject({ prompt: "mountains" });
+
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ownerId: "owner-b" }));
+  act(() => mocks.listener?.("SIGNED_IN", { user: { id: "owner-b" } }));
+  expect(hook.result.current.drafts).toEqual([]);
+  await waitFor(() => expect(hook.result.current.drafts).toEqual([{ key: "sea", prompt: "sea" }]));
+  expect(hook.result.current.restoreDraft("mountains")).toBeNull();
+
+  act(() => mocks.listener?.("SIGNED_OUT", null));
+  expect(hook.result.current.drafts).toEqual([]);
+  act(() => mocks.listener?.("SIGNED_IN", { user: { id: "owner-a" } }));
+  await waitFor(() => expect(hook.result.current.drafts).toEqual([{ key: "mountains", prompt: "mountains" }]));
+  await act(async () => { refresh.resolve([]); });
+  expect(hook.result.current.restoreDraft("mountains")).toMatchObject({ restoredDraft: true });
+  expect(hook.result.current.restoreDraft("sea")).toBeNull();
+  expect(mocks.keep).not.toHaveBeenCalled();
+});
+
+it("clears a temporary picker error on recovery but keeps a failed write warning", async () => {
+  const draft = pendingDraft("owner-a", "city");
+  const change = vi.fn();
+  mocks.load.mockRejectedValueOnce(new Error("temporarily unavailable"));
+  const hook = renderHook(({ run }) => useSaveRecovery(true, run, change), {
+    initialProps: { run: null as GenerationRun | null },
+  });
+  await waitFor(() => expect(hook.result.current.retentionError).toMatch(/unavailable/));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(hook.result.current.retentionError).toBeNull();
+
+  mocks.keep.mockRejectedValueOnce(new Error("storage full"));
+  hook.rerender({ run: draft });
+  await waitFor(() => expect(hook.result.current.retentionError).toMatch(/could not keep/));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(hook.result.current.retentionError).toMatch(/could not keep/);
+});

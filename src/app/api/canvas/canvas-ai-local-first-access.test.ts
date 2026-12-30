@@ -1,3 +1,6 @@
+// @ts-expect-error Native PNG fixture has no declarations.
+import { pngFixture } from "../../../../scripts/local-generation/png-fixture.mjs";
+const canvasPng = pngFixture({ width: 8, height: 8 }).toString("base64") as string;
 import * as evidence from "@/modules/model-providers/server/operation-evidence";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredObjectRef } from "@/modules/storage/storage-provider";
@@ -124,7 +127,7 @@ describe("canvas AI Local-first access", () => {
     const fixture = withVerifiedFixture();
     onTestFinished(() => fixture.mockRestore());
     vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
-    mocks.generateContent.mockResolvedValue(okImageResponse("canvas-image"));
+    mocks.generateContent.mockResolvedValue(okImageResponse(canvasPng));
 
     const response = await imageGeneratePost(imageGenerateRequest());
     const body = await response.json();
@@ -195,7 +198,7 @@ describe("canvas AI Local-first access", () => {
     const fixture = withVerifiedFixture();
     onTestFinished(() => fixture.mockRestore());
     mocks.createAdminClient.mockReturnValue(createCanvasAiAdmin({ plan: "free", driveStatus: "active" }));
-    mocks.generateContent.mockResolvedValue(okImageResponse("cloud-canvas-image"));
+    mocks.generateContent.mockResolvedValue(okImageResponse(canvasPng));
 
     const response = await imageGeneratePost(imageGenerateRequest());
 
@@ -287,7 +290,7 @@ describe("canvas AI Local-first access", () => {
     vi.stubEnv("KAVERO_DEPLOYMENT_PROFILE", "local-first");
     configureGateway();
     mocks.getUserProviderApiKey.mockResolvedValue(null);
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => litellmImageResponse("canvas-gateway-image")));
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => litellmImageResponse(canvasPng)));
 
     const response = await imageGeneratePost(imageGenerateRequest());
     const body = await response.json();

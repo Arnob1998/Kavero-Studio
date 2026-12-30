@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getBrowserImageModels } from "@/modules/model-providers/image-browser";
 import { GeneratePage } from "./generate-page";
 
@@ -254,9 +254,10 @@ it("keeps the Generate draft open while reconnecting Drive in a separate tab", a
   render(<GeneratePage />);
   type("Keep this mountain sketch");
   fireEvent.click(button("Generate"));
-  fireEvent.click(await screen.findByRole("button", { name: "Reconnect first" }));
-  const link = await screen.findByRole("link", { name: "Continue with Google" });
-  expect(screen.getByText("Reconnect Google Drive")).toBeInTheDocument();
+  const warning = await screen.findByRole("dialog", { name: "Drive save unavailable" });
+  fireEvent.click(within(warning).getByRole("button", { name: "Reconnect first" }));
+  const reconnect = await screen.findByRole("dialog", { name: "Reconnect Google Drive" });
+  const link = within(reconnect).getByRole("link", { name: "Continue with Google" });
   expect(link).toHaveAttribute("target", "_blank");
   expect(link).toHaveAttribute("rel", "noopener noreferrer");
   expect(link).toHaveAttribute("href", "/api/google-drive/connect?next=%2Fsettings%2Fstorage");

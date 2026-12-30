@@ -1,5 +1,6 @@
 ﻿import { expect, test, type Page } from "@playwright/test";
-import { verifySaveRetry } from "./save-retry";
+import { simulateDriveReconnect } from "./storage-fixture";
+import { signInForGeneration, verifySaveRetry } from "./save-retry";
 
 // Opt in only on an isolated deployment with a fixture image gateway and a disposable password account.
 test.skip(process.env.KAVERO_E2E_FIXTURE !== "1" || process.env.KAVERO_E2E_QUEUE === "1", "Requires an isolated generation fixture");
@@ -17,11 +18,7 @@ async function submit(page: Page, name: string) {
 
 test.beforeEach(async ({ page, baseURL }) => {
   expect(new URL(baseURL!).hostname).toMatch(/^(127\.0\.0\.1|localhost)$/);
-  await page.goto("/auth/login?next=/generate");
-  await page.locator("input[type=email]").fill(process.env.KAVERO_E2E_EMAIL!);
-  await page.locator("input[type=password]").fill(process.env.KAVERO_E2E_PASSWORD!);
-  await page.locator("button[type=submit]").click();
-  await page.waitForURL(url => url.pathname === "/generate");
+  await signInForGeneration(page);
   await expect(page.getByRole("group", { name: "Generation models" })).toContainText("Nano Banana", { timeout: 30000 });
   await page.getByRole("textbox", { name: "Prompt", exact: true }).fill("A teal poster");
   await button(page, "Images per run").click();
@@ -37,15 +34,7 @@ test("reconnects storage in another tab and preserves the Generate draft", async
   page.on("request", request => {
     if (request.method() === "POST" && request.url().endsWith("/api/generate")) generations++;
   });
-  await page.route("**/api/workspace/status", async route => {
-    const response = await route.fetch();
-    const status = await response.json();
-    await route.fulfill({ response, json: { ...status, deploymentProfile: "cloud",
-      storage: { ...status.storage, providerId: "google-drive" } } });
-  });
-  await page.route("**/api/google-drive/preflight", route => route.fulfill({ json: {
-    canSave: false, connected: false, reconnectRequired: true, warning: "Reconnect Drive.", usage: { used: 0 },
-  } }));
+  await simulateDriveReconnect(page);
   await context.route("**/api/google-drive/connect**", route => route.fulfill({
     contentType: "text/plain", body: "Local authorization fixture",
   }));
@@ -59,7 +48,7 @@ test("reconnects storage in another tab and preserves the Generate draft", async
     expect(await tab.evaluate(() => window.opener === null)).toBe(true);
   } finally { await tab.close(); }
   await expect(page).toHaveURL(originalUrl);
-  await expect(prompt).toHaveValue("Preserve this unsent sketch");
+  await expect(prompt, "Reconnect must preserve the unsent prompt").toHaveValue("Preserve this unsent sketch");
   await expect(button(page, "Generate")).toBeEnabled();
   expect(generations).toBe(0);
 });

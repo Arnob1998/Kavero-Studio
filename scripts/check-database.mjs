@@ -7,7 +7,7 @@ const checks = [
     name: "Gallery save and submission",
     script: "verify-generation-save-sql.mjs",
     evidence: /^PASS (\d+) isolated save\/submission SQL checks,/m,
-    minimum: 151,
+    minimum: 152,
     proposal:
       "Check Docker startup and the first failing migration or save assertion. Reproduce the failing transition before editing persistence.",
   },

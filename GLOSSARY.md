@@ -21,6 +21,24 @@ The reported state of the save for a particular **generation output** and **Gall
 A new attempt to save the same **generation output** to its reserved **Gallery image** without requesting another generation.
 _Avoid_ Regenerate, rerun
 
+## Gallery and storage
+
+**Gallery folder**
+
+The **Gallery images** from one generation. A final output may finish saving while someone is viewing the folder.
+
+**Save destination**
+
+The storage location chosen for a save, including the original connected account or managed storage location. Changing the default location leaves existing files at their original destination.
+
+**Gallery removal**
+
+Removing an image or folder from Gallery. The owner can request file deletion as part of removal.
+
+**File deletion**
+
+Removing the stored image and its accompanying metadata from their **save destination**.
+
 ## Model capabilities
 
 **Model capability**

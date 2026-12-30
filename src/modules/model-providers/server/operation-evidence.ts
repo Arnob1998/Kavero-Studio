@@ -271,12 +271,14 @@ export function requireSequenceEvidence(
   renderer: string,
   types: string[],
   userId: string,
+  frame?: Render,
 ): Promise<Response | null> | null;
 export async function requireSequenceEvidence(
   planner: string,
   renderer: string,
   types: string[],
   userId: string,
+  frame?: Render,
 ) {
   const first = await requireEvidence(
     { alias: planner, operation: "plan", references: types.length, types },
@@ -289,7 +291,7 @@ export async function requireSequenceEvidence(
     {
       alias: renderer,
       operation: "text-to-image",
-      settings: {
+      settings: frame ?? {
         ...standardRender,
         imageSize: image?.size.defaultSize ?? "1K",
         referenceImages: types.map((mimeType) => ({ mimeType })),

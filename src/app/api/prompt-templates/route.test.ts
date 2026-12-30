@@ -121,6 +121,38 @@ describe("prompt summaries and owned details", () => {
     expect(JSON.stringify(stored)).not.toContain("base64");
     expect(f.client.from).toHaveBeenCalledTimes(1);
   });
+  it("upgrades a legacy icon and inline image on an explicit version-matched replacement", async () => {
+    fixture();
+    const loaded = await detail(new Request("http://localhost/"), context);
+    const { promptTemplate } = await loaded.json();
+    const response = await update(request({
+      expectedUpdatedAt: promptTemplate.updated_at,
+      thumbnailIcon: { name: "file-text", color: "#abcdef" },
+      referenceImages: promptTemplate.reference_images,
+    }, "PATCH"), context);
+    expect(response.status).toBe(200);
+    const saved = (await response.json()).promptTemplate;
+    expect(saved.thumbnail_icon).toEqual({ name: "file-text", color: "#abcdef", version: 1 });
+    expect(saved.reference_images).toEqual([expect.objectContaining({ name: "legacy.png", assetId: expect.any(String) })]);
+    expect(JSON.stringify(saved)).not.toContain("base64");
+  });
+  it("rejects an unknown icon version before uploading legacy images", async () => {
+    fixture();
+    const response = await update(request({
+      expectedUpdatedAt: base.updated_at,
+      thumbnailIcon: { name: "file-text", color: "#abcdef", version: 2 },
+      referenceImages: [image],
+    }, "PATCH"), context);
+    expect(response.status).toBe(400);
+    expect(mocks.prepare).not.toHaveBeenCalled();
+  });
+  it("returns the uploaded receipt when a newer edit wins during migration", async () => {
+    const f = fixture();
+    f.query.maybeSingle.mockResolvedValueOnce({ data: base, error: null }).mockResolvedValueOnce({ data: null, error: null });
+    const response = await update(request({ expectedUpdatedAt: base.updated_at, referenceImages: [image] }, "PATCH"), context);
+    expect(response.status).toBe(409);
+    expect((await response.json()).preparedReferences[0].reference.assetId).toBeDefined();
+  });
   it("preserves old references during a text-only edit", async () => {
     const f = fixture();
     const response = await update(request({ name: "Renamed" }, "PATCH"), context);
@@ -148,6 +180,21 @@ describe("prompt summaries and owned details", () => {
     const f = fixture();
     await remove(new Request("http://localhost/", { method: "DELETE" }), context);
     expect(f.query.eq).toHaveBeenCalledWith("user_id", "owner");
+  });
+  it.each(["POST", "PATCH"])("keeps legacy image receipts when %s loses the database acknowledgement", async method => {
+    const f = fixture();
+    const failure = new Error("connection interrupted");
+    if (method === "POST") f.query.single.mockResolvedValueOnce({ status: 0, data: null, error: { message: failure.message, code: "" } });
+    else f.query.maybeSingle.mockResolvedValueOnce({ data: base, error: null }).mockRejectedValueOnce(failure);
+    const body = { name: "Prompt", prompt: "Draw.", referenceImages: [image] };
+    const response = method === "POST"
+      ? await create(request(body))
+      : await update(request({ ...body, expectedUpdatedAt: base.updated_at }, "PATCH"), context);
+    expect(response.status).toBe(503);
+    const result = await response.json();
+    expect(result.preparedReferences[0].reference.assetId).toBeDefined();
+    expect(JSON.stringify(result)).not.toContain("base64");
+    expect(result.error).toMatch(/reload/i);
   });
   it("returns reusable upload receipts after a database save failure", async () => {
     const f = fixture();

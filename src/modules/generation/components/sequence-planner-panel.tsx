@@ -3,7 +3,7 @@
 import { ArrowDown, ArrowUp, Check, Loader2, Play, Plus, RotateCcw, Square, Sparkles, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { SequencePersistenceRecord, SequencePlanDraft, SequencePlannerReferenceInput, SequenceReferenceRole } from "../sequence";
-import { SEQUENCE_PRODUCT_LIMITS, sequenceReferenceRoles } from "../sequence";
+import { canResumePaidSequence, sequenceRecoveryAttempt, SEQUENCE_PRODUCT_LIMITS, sequenceReferenceRoles } from "../sequence";
 import { DownloadImagesButton } from "./download-images-button";
 
 export type SequencePlannerViewState =
@@ -360,16 +360,9 @@ function ExecutionPanel({ blocked, plan, execution, onExecute, onCancel, onResum
   const revision = execution.record.planRevisions.find((candidate) => candidate.id === execution.record.execution.activePlanRevisionId);
   const frames = revision?.frames ?? [];
   const completed = frames.filter((frame) => frame.status === "accepted").length;
-  const failedFrame = frames.find((frame) => frame.status === "failed");
-  const latestFailedAttempt = failedFrame
-    ? execution.record.attempts.find((attempt) => attempt.id === failedFrame.attemptIds[failedFrame.attemptIds.length - 1])
-    : null;
-  const retryable = Boolean(
-    failedFrame
-    && latestFailedAttempt?.status === "failed"
-    && latestFailedAttempt.retryable
-    && failedFrame.attemptIds.length < SEQUENCE_PRODUCT_LIMITS.maximumRetryAttemptsPerFrame,
-  );
+  const interrupted = execution.status === "error" && execution.record.execution.status === "running";
+  const stopped = execution.status === "partial" || execution.status === "cancelled";
+  const canRecover = interrupted || (stopped && Boolean(sequenceRecoveryAttempt(execution.record)));
   return (
     <section aria-label="Sequence execution" className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -388,14 +381,14 @@ function ExecutionPanel({ blocked, plan, execution, onExecute, onCancel, onResum
             <Square size={12} /> {execution.cancelRequested ? "Stopping after this frame" : "Cancel"}
           </button>
         ) : execution.status === "partial" || execution.status === "cancelled" ? (
-          <button type="button" className="inline-flex h-8 items-center gap-2 rounded-lg bg-accent px-3 text-[10px] font-extrabold text-white disabled:opacity-40" disabled={execution.status === "partial" && !retryable} onClick={onResume}>
+          <button type="button" className="inline-flex h-8 items-center gap-2 rounded-lg bg-accent px-3 text-[10px] font-extrabold text-white disabled:opacity-40" disabled={!canResumePaidSequence(execution.record)} onClick={onResume}>
             <RotateCcw size={12} /> {execution.status === "partial" ? "Retry failed frame" : "Resume"}
           </button>
         ) : null}
         {(execution.status === "partial" || execution.status === "cancelled") && frames.every((frame) => Boolean(frame.acceptedOutputId)) ? (
           <button type="button" className="inline-flex h-8 items-center rounded-lg border border-white/[0.1] px-3 text-[10px] font-extrabold text-white/68" onClick={onKeepPrevious}>Keep previous images</button>
         ) : null}
-        {((execution.status === "error" && execution.record.execution.status === "running") || (execution.status === "partial" && !retryable)) ? (
+        {canRecover ? (
           <button type="button" className="inline-flex h-8 items-center rounded-lg border border-white/[0.1] px-3 text-[10px] font-extrabold text-white/68" onClick={onRecover}>Recover interrupted run</button>
         ) : null}
       </div>

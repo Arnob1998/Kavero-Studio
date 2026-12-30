@@ -24,12 +24,9 @@ import {
   Edit3,
   Eye,
   FileText,
-  HardDrive,
   Images,
   Image as ImageIcon,
-  KeyRound,
   Loader2,
-  LogIn,
   PanelLeftOpen,
   PanelRightOpen,
   Plus,
@@ -37,7 +34,6 @@ import {
   Search,
   Send,
   Sparkles,
-  TriangleAlert,
   Trash2,
   WandSparkles,
   X,
@@ -98,7 +94,11 @@ import { Button, ButtonLink } from "@/components/base/buttons/button";
 import { cx } from "@/utils/cx";
 import { useGenerationHistory } from "./use-generation-history";
 import { CreationLibrary } from "./creation-library";
-import { RiBrainLine, RiImageLine, RiSettings4Line, RiStackLine } from "@remixicon/react";
+import { Modal, ModalFooter, ModalHeader } from "@/components/base/modal/modal";
+import {
+  RiBrainLine, RiErrorWarningLine, RiHardDriveLine, RiImageLine, RiKeyLine,
+  RiLoginBoxLine, RiSettings4Line, RiSparklingLine, RiStackLine,
+} from "@remixicon/react";
 import { ModelQuickPicker } from "./model-quick-picker";
 import { generationImageOptions } from './generation-model-options';
 import {localProfiles, localProfile, type LocalProfile} from '@/modules/model-providers/local/browser-profiles';
@@ -112,7 +112,7 @@ import { GenerationResultsWorkspace } from "./generation-results-workspace";
 import { SequencePlannerPanel, type SequenceExecutionViewState, type SequenceExecutionVisual, type SequencePlannerViewState } from "./sequence-planner-panel";
 import { SequenceImportDialog } from "./sequence-import-dialog";
 import { selectedImportTotal } from "../sequence/import-policy";
-import { buildSequenceFramePrompt, clearRecentSequenceId, getRecentSequenceId, loadSequenceLocalSources, saveSequenceLocalSources, SEQUENCE_PRODUCT_LIMITS, selectSequenceReferences, shouldSuggestSequence, type SequencePersistenceRecord, type SequencePlanDraft, type SequencePlannerReferenceInput, type SequenceReferenceRole } from "../sequence";
+import { sequenceRecoveryAttempt, buildSequenceFramePrompt, clearRecentSequenceId, getRecentSequenceId, loadSequenceLocalSources, saveSequenceLocalSources, SEQUENCE_PRODUCT_LIMITS, sequenceFrameInputs, shouldSuggestSequence, type SequencePersistenceRecord, type SequencePlanDraft, type SequencePlannerReferenceInput, type SequenceReferenceRole } from "../sequence";
 
 // TEMP: Hide the prompt chatbox/hover only on the generation workspace. Set this to false to restore it there.
 
@@ -644,92 +644,38 @@ function GateDialogModal({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const Icon =
-    dialog.icon === "signin"
-      ? LogIn
-      : dialog.icon === "model"
-        ? KeyRound
-        : dialog.icon === "drive"
-          ? HardDrive
-          : dialog.icon === "warning"
-            ? TriangleAlert
-            : Sparkles;
-  const isWarning = dialog.variant === "warning";
+  const icon = dialog.icon === "signin" ? RiLoginBoxLine
+    : dialog.icon === "model" ? RiKeyLine
+    : dialog.icon === "drive" ? RiHardDriveLine
+    : dialog.icon === "warning" ? RiErrorWarningLine
+    : RiSparklingLine;
 
   return (
-    <div className="fixed inset-0 z-[90] grid place-items-center overflow-hidden bg-black/58 px-4 backdrop-blur-xl">
-      <div
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_12%,rgb(255_255_255_/_0.07),transparent_30%),radial-gradient(circle_at_54%_0%,rgb(59_130_246_/_0.09),transparent_25%)]"
-        aria-hidden="true"
+    <Modal isOpen isDismissable={false} onOpenChange={open => { if (!open) onCancel(); }}>
+      <ModalHeader
+        title={dialog.title}
+        description={dialog.description}
+        icon={icon}
+        tone={dialog.variant === "warning" ? "danger" : "default"}
+        closeLabel="Close dialog"
       />
-      <motion.section
-        className="relative w-[min(560px,calc(100vw-28px))] overflow-hidden rounded-2xl border border-white/[0.11] bg-black/42 text-white shadow-[0_34px_150px_rgb(0_0_0_/_0.72),inset_0_1px_0_rgb(255_255_255_/_0.055)] backdrop-blur-2xl"
-        initial={{ opacity: 0, y: 18, scale: 0.96, filter: "blur(8px)" }}
-        animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-        exit={{ opacity: 0, y: 10, scale: 0.98, filter: "blur(8px)" }}
-        transition={{ duration: 0.22, ease: "easeOut" }}
-      >
-        <button
-          className="absolute right-4 top-4 z-10 grid h-9 w-9 place-items-center rounded-xl text-white/42 transition hover:bg-white/[0.08] hover:text-white"
-          type="button"
-          onClick={onCancel}
-          aria-label="Close dialog"
-        >
-          <X size={18} />
-        </button>
-        <div className="p-6 pb-7">
-          <div
-            className={`mb-7 grid h-14 w-14 place-items-center rounded-2xl border shadow-[inset_0_1px_0_rgb(255_255_255_/_0.12)] ${
-              isWarning
-                ? "border-yellow-200/20 bg-yellow-300/12 text-yellow-100"
-                : "border-accent/28 bg-accent/14 text-blue-100"
-            }`}
-          >
-            <Icon size={22} />
-          </div>
-          <h2 className="m-0 max-w-[440px] text-[clamp(34px,4.8vw,56px)] font-light leading-none tracking-normal text-white">
-            {dialog.title}
-          </h2>
-          <p className="m-0 mt-4 max-w-[48ch] text-[15px] font-normal leading-6 text-white/52">
-            {dialog.description}
-          </p>
-        </div>
-        <div className="grid gap-3 border-t border-white/[0.08] bg-black/20 p-4 sm:grid-cols-2">
-          {dialog.storageAction ? (
-            <StorageButton onLeaveDraft={onCancel} next="/generate" reconnect={dialog.storageAction === "reconnect"} label={dialog.cancelLabel} />
-          ) : dialog.cancelHref ? (
-            <ButtonLink variant="secondary" className="h-12 rounded-xl" href={dialog.cancelHref} onClick={onCancel}>
-              {dialog.cancelLabel}
-            </ButtonLink>
-          ) : dialog.allowCancel !== false ? (
-            <button
-              className="h-12 rounded-xl border border-white/[0.1] bg-white/[0.045] px-4 text-[14px] font-semibold text-white/66 transition hover:bg-white/[0.08] hover:text-white"
-              type="button"
-              onClick={onCancel}
-            >
-              {dialog.cancelLabel ?? "Cancel"}
-            </button>
-          ) : null}
-          {dialog.href ? (
-            <Link
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-accent px-4 text-[14px] font-semibold text-white shadow-[0_16px_44px_rgb(59_130_246_/_0.22)] transition hover:bg-accent-hover"
-              href={dialog.href}
-              onClick={onCancel}
-            >
-              {dialog.confirmLabel}
-            </Link>
-          ) : (
-            <button
-              className="h-12 rounded-xl bg-accent px-4 text-[14px] font-semibold text-white shadow-[0_16px_44px_rgb(59_130_246_/_0.22)] transition hover:bg-accent-hover"
-              type="button"
-              onClick={onConfirm}
-            >
-              {dialog.confirmLabel}
-            </button>
-          )}
-        </div>
-      </motion.section>
-    </div>
+      <ModalFooter>
+        {dialog.storageAction ? (
+          <StorageButton onLeaveDraft={onCancel} next="/generate" reconnect={dialog.storageAction === "reconnect"} label={dialog.cancelLabel} />
+        ) : dialog.cancelHref ? (
+          <ButtonLink variant="secondary" href={dialog.cancelHref} onClick={onCancel}>
+            {dialog.cancelLabel}
+          </ButtonLink>
+        ) : dialog.allowCancel !== false ? (
+          <Button variant="secondary" onClick={onCancel}>{dialog.cancelLabel ?? "Cancel"}</Button>
+        ) : null}
+        {dialog.href ? (
+          <ButtonLink href={dialog.href} onClick={onCancel}>{dialog.confirmLabel}</ButtonLink>
+        ) : (
+          <Button onClick={onConfirm}>{dialog.confirmLabel}</Button>
+        )}
+      </ModalFooter>
+    </Modal>
   );
 }
 
@@ -2220,13 +2166,9 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
         return;
       }
 
-      const selectedReferences = selectSequenceReferences({
-        frame,
-        frames: plan.frames,
-        references: plan.references,
-        outputs: record.outputs,
-        maximumReferences: getBrowserImageModelByAlias(plan.imageModelAlias)?.maximumReferenceImages ?? 0,
-      });
+      const { selected: selectedReferences, referenceIds, sourceOutputIds } = sequenceFrameInputs(
+        plan, frame, record.outputs, getBrowserImageModelByAlias(plan.imageModelAlias)?.maximumReferenceImages ?? 0,
+      );
       const attemptId = crypto.randomUUID();
       let attemptStarted = false;
 
@@ -2254,9 +2196,20 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
             reference.mimeType = blob.type;
           }
         }
-        const sourceOutputIds = selectedReferences.filter((selected) => selected.kind === "prior-output").map((selected) => selected.id);
         const prompt = buildSequenceFramePrompt(plan, frame);
-        record = await checkpointSequence(record, { action: "attempt-start", frameId: frame.id, attemptId, replacesOutputId: frame.acceptedOutputId });
+        const render = {
+          count: 1,
+          thinking: settings.thinking,
+          aspectRatio: settings.aspect,
+          imageSize: settings.quality,
+          quality: settings.providerQuality,
+          background: settings.background,
+          schema: "none",
+        } as const;
+        record = await checkpointSequence(record, {
+          action: "attempt-start", frameId: frame.id, attemptId, replacesOutputId: frame.acceptedOutputId,
+          render: { ...render, referenceImages: frameReferences.map(({ id, mimeType }) => ({ id, mimeType })) },
+        });
         attemptStarted = true;
         setSequenceExecution({ status: "running", record, visuals, message: `Generating frame ${frame.position} of ${plan.frames.length}…` });
         if (!mounted.current) return;
@@ -2264,13 +2217,7 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
             prompt,
             modelAlias: plan.imageModelAlias,
             model: settings.model,
-            count: 1,
-            thinking: settings.thinking,
-            aspectRatio: settings.aspect,
-            imageSize: settings.quality,
-            quality: settings.providerQuality,
-            background: settings.background,
-            schema: "none",
+            ...render,
             referenceImages: frameReferences.map(({ dataUrl, mimeType, name }) => ({ dataUrl, mimeType, name })),
             clientRunId: `${record.id}-${frame.id}-${attemptId}`,
             sequenceContext: {
@@ -2279,7 +2226,7 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
               frameId: frame.id,
               framePosition: frame.position,
               attemptId,
-              referenceIds: selectedReferences.filter((selected) => selected.kind === "reference").map((selected) => selected.id),
+              referenceIds,
               sourceOutputIds,
             },
           }, "sequence", sequenceOwner);
@@ -2306,7 +2253,7 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
           generatedImageId,
           modelAlias: plan.imageModelAlias,
           prompt,
-          referenceIds: selectedReferences.filter((selected) => selected.kind === "reference").map((selected) => selected.id),
+          referenceIds,
           sourceOutputIds,
         });
         visuals = {
@@ -2495,11 +2442,11 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
   };
 
   const recoverSequence = async () => {
-    if (!(sequenceExecution.status === "error" || sequenceExecution.status === "partial")) return;
+    if (sequenceExecution.status !== "error" && sequenceExecution.status !== "partial" && sequenceExecution.status !== "cancelled") return;
     const previous = sequenceExecution;
     try {
       let record = previous.record;
-      if (record.attempts.some((attempt) => attempt.status === "running" || (attempt.status === "failed" && !attempt.retryable))) {
+      if (sequenceRecoveryAttempt(record)) {
         record = await checkpointSequence(record, { action: "recover" });
       }
       const visuals = { ...previous.visuals };
@@ -2509,8 +2456,8 @@ function GenerateWorkspace({ localEnabled = false, connectOwnerId, queueEnabled 
           visuals[frame.id] = { dataUrl: `/api/gallery/images/${encodeURIComponent(output.generatedImageId)}/content`, mimeType: "image/png", generatedImageId: output.generatedImageId };
         }
       }
-      if (record.execution.status === "partially-complete" || record.execution.status === "failed") {
-        setSequenceExecution({ status: "partial", record, visuals, message: "The previous outcome remains unresolved. Check saved results; no new paid attempt was started." });
+      if (sequenceRecoveryAttempt(record) || record.execution.status === "partially-complete" || record.execution.status === "failed") {
+        setSequenceExecution({ status: record.execution.status === "cancelled" ? "cancelled" : "partial", record, visuals, message: "The previous outcome remains unresolved. Check saved results; no new paid attempt was started." });
         return;
       }
       if (record.execution.status === "complete") {

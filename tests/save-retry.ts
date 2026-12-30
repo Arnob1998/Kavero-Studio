@@ -1,6 +1,20 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
 
+export async function signInForGeneration(page: Page, email = process.env.KAVERO_E2E_EMAIL!) {
+  await signIn(page, "/generate", email);
+}
+
+export async function signIn(page: Page, next: "/generate" | "/api/generation-saves", email = process.env.KAVERO_E2E_EMAIL!) {
+  await page.goto("/auth/login?next=" + next);
+  // The login effect focuses the heading once React owns the form.
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeFocused({ timeout: 30_000 });
+  await page.locator("input[type=email]").fill(email);
+  await page.locator("input[type=password]").fill(process.env.KAVERO_E2E_PASSWORD!);
+  await page.locator("button[type=submit]").click();
+  await page.waitForURL(url => url.pathname === next);
+}
+
 async function verifyDownload(page: Page, original: string) {
   const focus = page.getByRole("button", { name: "Focus generated image 1" });
   await focus.hover();
@@ -10,7 +24,8 @@ async function verifyDownload(page: Page, original: string) {
   expect((await readFile(file)).toString("base64")).toBe(original.split(",")[1]);
 }
 
-export async function verifySaveRetry(page: Page, queued: boolean, generate: () => Promise<void>) {
+export async function verifySaveRetry(page: Page, queued: boolean, generate: () => Promise<void>,
+  switchAccounts?: (draft: { batchId: string; original: string }) => Promise<void>) {
   const prompt = "Fixture interrupted save";
   await page.getByRole("textbox", { name: "Prompt", exact: true }).fill(prompt);
   let calls = 0;
@@ -55,6 +70,7 @@ export async function verifySaveRetry(page: Page, queued: boolean, generate: () 
   // Wait for durable browser retention before discarding the synchronous response.
   const drafts = page.getByRole("combobox", { name: "Recover unsaved results" });
   if (!queued) await expect(drafts.locator(`option[value="${batchId}"]`)).toHaveCount(1);
+  if (switchAccounts) await switchAccounts({ batchId, original });
   await page.reload();
   if (queued) {
     const queue = page.getByRole("complementary", { name: "Generation queue" });
@@ -93,11 +109,7 @@ export async function verifySaveRetry(page: Page, queued: boolean, generate: () 
   // A new context has no cached results, IndexedDB drafts or existing session.
   const fresh = await page.context().browser()!.newPage({ baseURL: new URL(page.url()).origin });
   try {
-    await fresh.goto("/auth/login?next=/generate");
-    await fresh.locator("input[type=email]").fill(process.env.KAVERO_E2E_EMAIL!);
-    await fresh.locator("input[type=password]").fill(process.env.KAVERO_E2E_PASSWORD!);
-    await fresh.locator("button[type=submit]").click();
-    await fresh.waitForURL(url => url.pathname === "/generate");
+    await signInForGeneration(fresh);
     const history = await fresh.request.get("/api/generation-history?parent=" + encodeURIComponent(batchId), {
       headers: { "X-Kavero-Owner": ownerId },
     });
@@ -117,7 +129,7 @@ export async function verifySaveRetry(page: Page, queued: boolean, generate: () 
       await page.reload();
       await expect(page.getByText(/1 saved.*0 cancelled.*0 unconfirmed/)).toBeVisible();
     }
-    expect(calls).toBe(1);
+    expect(calls).toBe(switchAccounts ? 2 : 1);
     if (queued) expect((await readJob()).images).toMatchObject([{ galleryId: imageId, dataUrl: "" }]);
   } finally {
     await fresh.close();

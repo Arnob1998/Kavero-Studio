@@ -1,3 +1,4 @@
+import { checkedGeminiVariant, checkedImageVariant, textOnlyFailure } from "@/modules/model-providers/server/provider-output";
 import { promptForCanvasGeneration } from "@/modules/model-providers/canvas-image-prompt";
 import { requireEvidence } from "@/modules/model-providers/server/operation-evidence";
 import { GoogleGenAI } from "@google/genai";
@@ -24,7 +25,7 @@ import {
 } from "@/modules/model-providers/server";
 import { createGeminiGenerateContentConfig } from "@/modules/model-providers/image-adapters";
 import { getBrowserImageModelByLegacyId } from "@/modules/model-providers/image-browser";
-import { DEFAULT_IMAGE_MODEL_LEGACY_ID, getDirectGeminiImageModel, getImageModelCapabilities, getImageModelCapabilitiesByLegacyModel, validateLegacyImageRequest, type ImageGenerationIntent, type SelectableLegacyImageModelId } from "@/modules/model-providers/image-capabilities";
+import { DEFAULT_IMAGE_MODEL_LEGACY_ID, matchSelectedImageModel, type ImageModelCapabilities, validateLegacyImageRequest, type ImageGenerationIntent, type SelectableLegacyImageModelId } from "@/modules/model-providers/image-capabilities";
 
 type ModelId = SelectableLegacyImageModelId;
 
@@ -89,6 +90,7 @@ type ParsedReference = {
 type ParsedCanvasGenerateInput =
   | { response: Response }
   | {
+      runtimeCapability: ImageModelCapabilities;
       input: GenerateRequestInput;
       references: ParsedReference[];
       inputReferenceImages: ReferenceImage[];
@@ -120,7 +122,7 @@ function collectText(parts: ReturnType<typeof getParts>) {
 
 
 
-async function parseCanvasGenerateInput(request: Request): Promise<ParsedCanvasGenerateInput> {
+async function parseCanvasGenerateInput(request: Request, selection: ImageModelSelection): Promise<ParsedCanvasGenerateInput> {
   const body = await request.json().catch(() => null);
   const parsed = generateRequestSchema.safeParse(body);
   if (!parsed.success) {
@@ -133,6 +135,8 @@ async function parseCanvasGenerateInput(request: Request): Promise<ParsedCanvasG
   }
 
   const input = parsed.data;
+  const runtimeCapability = matchSelectedImageModel(selection.modelAlias, input);
+  if (!runtimeCapability) return { response: staleModelSelectionResponse(selection) };
   const references = (input.referenceImages ?? []).map((image) => ({
     source: image,
     parsed: parseDataUrl(image.dataUrl),
@@ -154,6 +158,7 @@ async function parseCanvasGenerateInput(request: Request): Promise<ParsedCanvasG
 
   return {
     input,
+    runtimeCapability,
     inputReferenceImages: input.referenceImages ?? [],
     references: references.map(({ source, parsed }) => ({
       source,
@@ -333,12 +338,11 @@ async function handleDirectGeminiCanvasGeneration(request: Request, userId: stri
 
   if (!apiKey) return jsonError("Add your Gemini API key in Settings before generating.", 403);
 
-  const parsed = await parseCanvasGenerateInput(request);
+  const parsed = await parseCanvasGenerateInput(request, selection);
   if ("response" in parsed) return parsed.response;
 
-  const { input, references } = parsed;
-  if (input.modelAlias !== selection.modelAlias) return staleModelSelectionResponse(selection);
-  if (getImageModelCapabilitiesByLegacyModel(input.model)?.provider !== "gemini") {
+  const { input, references, runtimeCapability } = parsed;
+  if (runtimeCapability.provider !== "gemini") {
     return jsonError("The selected image model requires the configured model gateway.", 503);
   }
   const ai = new GoogleGenAI({ apiKey });
@@ -366,26 +370,19 @@ async function handleDirectGeminiCanvasGeneration(request: Request, userId: stri
     });
 
     const response = await ai.models.generateContent({
-      model: getDirectGeminiImageModel(input.model),
+      model: runtimeCapability.model,
       contents,
       config,
     });
 
     const parts = getParts(response);
     const text = collectText(parts);
-    const images = parts
-      .filter((part) => !part.thought && part.inlineData?.data)
-      .map((part, imageIndex) => ({
-        id: `${Date.now()}-${variant}-${imageIndex}`,
-        variant: variant + 1,
-        mimeType: part.inlineData?.mimeType || "image/png",
-        dataUrl: `data:${part.inlineData?.mimeType || "image/png"};base64,${part.inlineData?.data}`,
-        text,
-      }));
-    return { text, images };
+    return checkedGeminiVariant(parts, text, variant);
   }
 
   const settled = await Promise.allSettled(Array.from({ length: input.count }, (_, index) => generateOne(index)));
+  const empty = textOnlyFailure(settled, warnings);
+  if (empty) return empty;
   const failures = settled.filter((result): result is PromiseRejectedResult => result.status === "rejected");
   if (failures.length > 0) {
     console.error("Canvas image generation failed", failures.map((result) => result.reason));
@@ -424,15 +421,10 @@ async function handleGatewayCanvasGeneration({
   config: Extract<ModelGatewayConfig, { status: "configured" }>;
   selection: ImageModelSelection;
 }) {
-  const parsed = await parseCanvasGenerateInput(request);
+  const parsed = await parseCanvasGenerateInput(request, selection);
   if ("response" in parsed) return parsed.response;
 
-  const { input, inputReferenceImages } = parsed;
-  const requestCapability = getImageModelCapabilitiesByLegacyModel(input.model);
-  const selectedCapability = getImageModelCapabilities(selection.modelAlias);
-  if (input.modelAlias !== selection.modelAlias) return staleModelSelectionResponse(selection);
-  if (!requestCapability || !selectedCapability || requestCapability.modelAlias !== selectedCapability.modelAlias) return staleModelSelectionResponse(selection);
-  const runtimeCapability = selectedCapability;
+  const { input, inputReferenceImages, runtimeCapability } = parsed;
   const credentials = await resolveImageGenerationRuntimeCredentials({
     userId,
     modelAlias: selection.modelAlias,
@@ -491,6 +483,7 @@ async function handleGatewayCanvasGeneration({
         transformRequestBody,
       });
 
+      const output = await checkedImageVariant(result, variant);
       logCanvasImageGatewayEvent({
         userId,
         selection,
@@ -503,16 +496,7 @@ async function handleGatewayCanvasGeneration({
         credentialSource,
       });
 
-      return {
-        text: result.text,
-        images: result.images.map((image, imageIndex) => ({
-          id: `${Date.now()}-${variant}-${imageIndex}`,
-          variant: variant + 1,
-          mimeType: image.mimeType,
-          dataUrl: image.dataUrl,
-          text: result.text,
-        })),
-      };
+      return output;
     } catch (error) {
       const details = isModelGatewayError(error) ? error.details : null;
       logCanvasImageGatewayEvent({

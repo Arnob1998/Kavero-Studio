@@ -3,6 +3,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
+const duplicateDispatch = process.argv[2] === "--duplicate-dispatch";
+assert(process.argv.length === 2 || (duplicateDispatch && process.argv.length === 3), "Unknown option");
 const name = "kavero-save-contract-" + randomUUID().slice(0,8);
 const owner = randomUUID(), other = randomUUID();
 let created = false, checks = 0;
@@ -191,10 +193,22 @@ try {
   const foreignSub={...sub,owner:other,id:randomUUID(),runner:randomUUID()};check(readSub(foreignSub).owner_id,other);
   rejects(dispatch(foreignSub,1,randomUUID()).replace(foreignSub.id,sub.id),/not-owned/);
   rejects(dispatch(duplicate,1,randomUUID()),/not-owned/);
+  if (duplicateDispatch) {
+    // Only the disposable database receives a claim function that lets both workers win.
+    const guard = "if receipt.state='queued' then";
+    assert.equal(submissionMigration.split(guard).length, 2, "Expected one dispatch guard");
+    sql(submissionMigration.replace(guard, "if receipt.state in ('queued','dispatched') then"));
+  }
   const dispatchA=randomUUID(),dispatchB=randomUUID();
   const contenders=await Promise.all([connection(`set role service_role;select row_to_json(s) from (${dispatch(sub,1,dispatchA)}) s;`),connection(`set role service_role;select row_to_json(s) from (${dispatch(sub,1,dispatchB)}) s;`)]);
-  const winningToken=JSON.parse(contenders[0]).dispatch_token;
-  check(JSON.parse(contenders[1]).dispatch_token,winningToken);
+  const claimsForVariant = contenders.map(value => JSON.parse(value));
+  const tokens = [dispatchA, dispatchB];
+  const winners = claimsForVariant.filter((row, index) =>
+    row.state === "dispatched" && row.dispatch_token === tokens[index]);
+  assert.equal(winners.length, 1, "Exactly one worker must own the generation dispatch");
+  checks++;
+  const winningToken=claimsForVariant[0].dispatch_token;
+  check(claimsForVariant[1].dispatch_token,winningToken);
   check(dispatchRow(sub,1,randomUUID()).dispatch_token,winningToken);
   markRow(sub,1,winningToken,"unknown");check(dispatchRow(sub,1,randomUUID()).state,"unknown");
   // Received output can be confirmed by its original worker after an uncertain receipt.

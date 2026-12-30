@@ -1,3 +1,4 @@
+import { checkedGeminiVariant, checkedImageVariant, textOnlyFailure } from "@/modules/model-providers/server/provider-output";
 import { requireEvidence } from "@/modules/model-providers/server/operation-evidence";
 import type { SaveDestination } from "../persistence/save-contract";
 import { snapshotSaveDestination } from "../persistence/save-storage";
@@ -30,9 +31,8 @@ import {
   type ModelProviderId,
 } from "@/modules/model-providers";
 import {
-  getImageModelCapabilities,
-  getDirectGeminiImageModel,
-  getImageModelCapabilitiesByLegacyModel,
+  matchSelectedImageModel,
+  type ImageModelCapabilities,
   type ImageGenerationIntent,
 } from "@/modules/model-providers/image-capabilities";
 import {
@@ -63,13 +63,14 @@ type ValidParsedReference = {
 type ParsedGenerateInput =
   | { response: Response }
   | {
+      runtimeCapability: ImageModelCapabilities;
       input: GenerateRequestInput;
       inputReferenceImages: GenerateReferenceImage[];
       references: ValidParsedReference[];
       execution: GenerationExecutionSettings;
     };
 
-export async function parseGenerateInput(request: Request): Promise<ParsedGenerateInput> {
+export async function parseGenerateInput(request: Request, selection: ImageModelSelection): Promise<ParsedGenerateInput> {
   let body: unknown;
   let execution: GenerationExecutionSettings;
   try {
@@ -87,6 +88,8 @@ export async function parseGenerateInput(request: Request): Promise<ParsedGenera
   }
 
   const input = parsed.data;
+  const runtimeCapability = matchSelectedImageModel(selection.modelAlias, input);
+  if (!runtimeCapability) return { response: staleModelSelectionResponse(selection) };
   const inputReferenceImages = input.referenceImages ?? (input.referenceImage ? [input.referenceImage] : []);
   const references = inputReferenceImages.map((image) => ({
     source: image,
@@ -116,6 +119,7 @@ export async function parseGenerateInput(request: Request): Promise<ParsedGenera
 
   return {
     input,
+    runtimeCapability,
     inputReferenceImages,
     execution,
     references: references.map(({ source, parsed }) => ({
@@ -267,12 +271,11 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
     return jsonError("Add your Gemini API key in Settings before generating.", 403);
   }
 
-  const parsed = await parseGenerateInput(request);
+  const parsed = await parseGenerateInput(request, selection);
   if ("response" in parsed) return parsed.response;
 
-  const { input, inputReferenceImages, references, execution } = parsed;
-  if (input.modelAlias !== selection.modelAlias) return staleModelSelectionResponse(selection);
-  if (getImageModelCapabilitiesByLegacyModel(input.model)?.provider !== "gemini") {
+  const { input, inputReferenceImages, references, execution, runtimeCapability } = parsed;
+  if (runtimeCapability.provider !== "gemini") {
     return jsonError("The selected image model requires the configured model gateway.", 503);
   }
   const blocked = await requireEvidence({alias:selection.modelAlias, operation:"text-to-image", settings:input}, "direct-gemini", {userId,apiKey});
@@ -316,30 +319,22 @@ async function handleDirectGeminiGeneration(request: Request, userId: string, se
     });
 
     const response = await ai.models.generateContent({
-      model: getDirectGeminiImageModel(input.model),
+      model: runtimeCapability.model,
       contents,
       config: { ...config, abortSignal: signal, httpOptions: { ...config.httpOptions, retryOptions: { attempts: 1 } } },
     });
 
     const parts = getParts(response);
     const text = collectText(parts);
-    const images = parts
-      .filter((part) => !part.thought && part.inlineData?.data)
-      .map((part, imageIndex) => ({
-        id: `${Date.now()}-${variant}-${imageIndex}`,
-        variant: variant + 1,
-        mimeType: part.inlineData?.mimeType || "image/png",
-        dataUrl: `data:${part.inlineData?.mimeType || "image/png"};base64,${part.inlineData?.data}`,
-        text,
-      }));
-
-    return { text, images };
+    return checkedGeminiVariant(parts, text, variant);
   }
 
   const settled = await settleGenerationBatch(runCount, request.signal, execution,
     (index, signal) => submission.runVariant(index, signal, () => generateOne(index, signal)));
   await submission.cancelQueued();
 
+  const empty = textOnlyFailure(settled, warnings);
+  if (empty) return empty;
   const failures = settled
     .filter((result): result is PromiseRejectedResult => result.status === "rejected")
     .map((result) => result.reason);
@@ -455,15 +450,10 @@ async function handleGatewayGeneration({
   config: Extract<ModelGatewayConfig, { status: "configured" }>;
   selection: ImageModelSelection;
 }): Promise<Response> {
-  const parsed = await parseGenerateInput(request);
+  const parsed = await parseGenerateInput(request, selection);
   if ("response" in parsed) return parsed.response;
 
-  const { input, inputReferenceImages, execution } = parsed;
-  const requestCapability = getImageModelCapabilitiesByLegacyModel(input.model);
-  const selectedCapability = getImageModelCapabilities(selection.modelAlias);
-  if (input.modelAlias !== selection.modelAlias) return staleModelSelectionResponse(selection);
-  if (!requestCapability || !selectedCapability || requestCapability.modelAlias !== selectedCapability.modelAlias) return staleModelSelectionResponse(selection);
-  const runtimeCapability = selectedCapability;
+  const { input, inputReferenceImages, execution, runtimeCapability } = parsed;
 
   const credentials = await resolveImageGenerationRuntimeCredentials({
     userId,
@@ -528,6 +518,7 @@ async function handleGatewayGeneration({
         signal,
       });
 
+      const output = await checkedImageVariant(result, variant);
       logStandaloneGenerateGatewayEvent({
         userId,
         selection,
@@ -540,16 +531,7 @@ async function handleGatewayGeneration({
         credentialSource,
       });
 
-      return {
-        text: result.text,
-        images: result.images.map((image, imageIndex) => ({
-          id: `${Date.now()}-${variant}-${imageIndex}`,
-          variant: variant + 1,
-          mimeType: image.mimeType,
-          dataUrl: image.dataUrl,
-          text: result.text,
-        })),
-      };
+      return output;
     } catch (error) {
       const details = isModelGatewayError(error) ? error.details : null;
       logStandaloneGenerateGatewayEvent({
@@ -695,7 +677,7 @@ export async function executeGeneration(request: Request, userId: string, select
   });
 }
 
-export function staleModelSelectionResponse(selection: ImageModelSelection) {
+function staleModelSelectionResponse(selection: ImageModelSelection) {
   return jsonError(
     "Your default image model changed. Kavero refreshed the selection; review it and try again.",
     409,

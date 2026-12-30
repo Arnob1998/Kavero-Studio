@@ -152,7 +152,7 @@ export function keepPreviousSequenceOutputs(record: SequencePersistenceRecord, k
 export function beginSequenceExecution(record: SequencePersistenceRecord, startedAt: string): SequencePersistenceRecord {
   const revision = activeRevision(record);
   if (!revision?.approvedAt) return record;
-  if (record.execution.status === "complete") return record;
+  if (record.execution.status !== "awaiting-approval") return record;
   return {
     ...record,
     version: record.version + 1,
@@ -237,19 +237,52 @@ export function beginSequenceAttempt(input: {
   return { ok: true, record: next, attempt };
 }
 
-export function succeedSequenceAttempt(input: {
+// A client failure report cannot establish that a paid call never started.
+export function hasFailedSequenceDispatch(record: SequencePersistenceRecord, frameId = record.execution.nextFrameId) {
+  return record.attempts.findLast(attempt => attempt.frameId === frameId)?.status === "failed";
+}
+
+// A retained older failure may belong to a replaced image or a different plan.
+export function sequenceRecoveryAttempt(record: SequencePersistenceRecord) {
+  const { status, nextFrameId } = record.execution;
+  if (!["running", "failed", "partially-complete", "cancelled"].includes(status)) return null;
+  const revision = activeRevision(record);
+  const frame = revision?.frames.find(candidate => candidate.id === nextFrameId);
+  if (!frame || frame.status === "accepted") return null;
+  const latestId = frame.attemptIds.at(-1);
+  const attempt = record.attempts.find(candidate => candidate.id === latestId);
+  if (!attempt || attempt.frameId !== frame.id || attempt.planRevisionId !== revision?.id) return null;
+  if (attempt.status === "running" && status === "running") return attempt;
+  return attempt.status === "failed" && !attempt.retryable ? attempt : null;
+}
+
+type SequenceSettlement = {
   record: SequencePersistenceRecord;
   attemptId: string;
   output: SequenceOutputLineage;
   finishedAt: string;
-}): SequencePersistenceRecord {
-  const attempt = input.record.attempts.find((candidate) => candidate.id === input.attemptId);
-  if (!attempt || attempt.status !== "running" || input.output.attemptId !== attempt.id || input.output.frameId !== attempt.frameId) {
-    return input.record;
-  }
+};
+
+export function succeedSequenceAttempt(input: SequenceSettlement): SequencePersistenceRecord {
+  const attempt = input.record.attempts.find(candidate => candidate.id === input.attemptId);
+  if (attempt?.status !== "running") return input.record;
+  return settleSequenceOutput(input, attempt);
+}
+
+export function recoverSequenceOutput(input: SequenceSettlement): SequencePersistenceRecord {
+  const attempt = sequenceRecoveryAttempt(input.record);
+  if (!attempt || attempt.id !== input.attemptId) return input.record;
+  return settleSequenceOutput(input, attempt);
+}
+
+function settleSequenceOutput(input: SequenceSettlement, attempt: SequenceAttempt): SequencePersistenceRecord {
+  if (input.output.attemptId !== attempt.id || input.output.frameId !== attempt.frameId
+    || input.output.sequenceId !== input.record.id || input.output.planRevisionId !== attempt.planRevisionId
+    || attempt.planRevisionId !== input.record.execution.activePlanRevisionId) return input.record;
   const attempts = input.record.attempts.map((candidate) => candidate.id === attempt.id ? {
     ...candidate,
     status: "succeeded" as const,
+    errorCode: null,
     finishedAt: input.finishedAt,
     outputId: input.output.id,
     retryable: false,
@@ -266,7 +299,7 @@ export function succeedSequenceAttempt(input: {
     ...next,
     execution: {
       ...next.execution,
-      status: cancellationRequested ? "cancelled" : nextFrameId ? "running" : "complete",
+      status: !nextFrameId ? "complete" : cancellationRequested ? "cancelled" : "running",
       nextFrameId,
       lastUpdatedAt: input.finishedAt,
     },
@@ -325,17 +358,25 @@ export function requestSequenceCancellation(record: SequencePersistenceRecord, r
   };
 }
 
-export function resumeSequenceExecution(record: SequencePersistenceRecord, resumedAt: string): SequencePersistenceRecord {
-  if (!["failed", "partially-complete", "cancelled"].includes(record.execution.status)) return record;
+export function canResumePaidSequence(record: SequencePersistenceRecord) {
+  return !hasFailedSequenceDispatch(record) && canResumeSequence(record);
+}
+
+function canResumeSequence(record: SequencePersistenceRecord) {
+  if (!["failed", "partially-complete", "cancelled"].includes(record.execution.status)) return false;
   const revision = activeRevision(record);
-  if (!revision?.approvedAt) return record;
-  const blockedFailure = revision.frames.some((frame) => {
-    if (frame.status !== "failed") return false;
-    const latestAttemptId = frame.attemptIds[frame.attemptIds.length - 1];
-    const latestAttempt = record.attempts.find((attempt) => attempt.id === latestAttemptId);
-    return !latestAttempt?.retryable || attemptsInCurrentRound(record, frame.id) >= SEQUENCE_PRODUCT_LIMITS.maximumRetryAttemptsPerFrame;
+  if (!revision?.approvedAt || !nextIncompleteFrameId(record) || sequenceRecoveryAttempt(record)) return false;
+  return revision.frames.every(frame => {
+    if (frame.status !== "failed" && frame.status !== "cancelled") return true;
+    const latest = record.attempts.find(attempt => attempt.id === frame.attemptIds.at(-1));
+    return latest?.status === "failed" && latest.retryable
+      && attemptsInCurrentRound(record, frame.id) < SEQUENCE_PRODUCT_LIMITS.maximumRetryAttemptsPerFrame;
   });
-  if (blockedFailure) return record;
+}
+
+export function resumeSequenceExecution(record: SequencePersistenceRecord, resumedAt: string): SequencePersistenceRecord {
+  const revision = activeRevision(record);
+  if (!revision || !canResumeSequence(record)) return record;
   const planRevisions = record.planRevisions.map((candidate) => candidate.id !== revision.id ? candidate : {
     ...candidate,
     frames: candidate.frames.map((frame) => frame.status === "failed" || frame.status === "cancelled"

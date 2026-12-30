@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const savePass =
-  "PASS 151 isolated save/submission SQL checks, including real dispatch races, immutable receipts, atomic publication, Canvas link races, owner removal and late save rejection.";
+  "PASS 152 isolated save/submission SQL checks, including real dispatch races, immutable receipts, atomic publication, Canvas link races, owner removal and late save rejection.";
 const racePass =
   "PASS competing estimates, simultaneous confirmations, stale completion, recovery and profile isolation";
 

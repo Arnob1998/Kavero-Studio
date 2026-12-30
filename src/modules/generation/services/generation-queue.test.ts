@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import { queueLimits } from "./queue-config";
-import { enqueueGeneration, reconcileOutputs } from "./generation-queue";
+import { createClient } from "@supabase/supabase-js";
+import { enqueueGeneration, reconcileOutputs, settleQueuedSave } from "./generation-queue";
 import type { GenerateRequestInput } from "./generate-request";
 import type { GenerateApiResponse } from "../types";
 
@@ -66,4 +67,37 @@ it("pins only the server destination and preserves the same request hash across 
   expect(JSON.parse(rpc.mock.calls[1][1].p_payload).saveDestination).toBeNull();
   expect(rpc.mock.calls[0][1].p_hash).toBe(rpc.mock.calls[1][1].p_hash);
   snapshot.mockRestore();
+});
+
+it.each([
+  ["owner", "batch", 1],
+  ["other", "batch", 0],
+  ["owner", "previous", 0],
+] as const)("settles only the original owner and batch (%s, %s)", async (ownerId, batchId, expectedWrites) => {
+  vi.stubEnv("KAVERO_GENERATION_QUEUE", "client");
+  const writes: Request[] = [];
+  const body = {
+    settings: { count: 1 }, warnings: [], images: [{ id: "a", variant: 1, dataUrl: "draft" }],
+    saveRecovery: { ownerId, batchId, outputs: [{ outputId: "a", imageId: "one", state: "failed" }] },
+  };
+  const admin = createClient("https://fixture.invalid", "fixture", {
+    global: { fetch: async (url, init) => {
+      const request = new Request(url, init);
+      if (request.method === "PATCH") {
+        writes.push(request);
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(request.url.includes("generation_save_outputs")
+        ? [{ id: "one", state: "saved" }]
+        : [{ id: "job", result: JSON.stringify(body) }]);
+    } },
+  });
+  await settleQueuedSave(admin, "owner", "batch");
+  expect(writes).toHaveLength(expectedWrites);
+  if (expectedWrites) {
+    expect(Object.fromEntries(new URL(writes[0].url).searchParams)).toMatchObject({
+      id: "eq.job", owner_id: "eq.owner", batch_id: "eq.batch", state: "eq.partial",
+    });
+    expect(await writes[0].json()).toMatchObject({ state: "completed" });
+  }
 });

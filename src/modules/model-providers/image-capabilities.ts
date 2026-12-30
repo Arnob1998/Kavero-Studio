@@ -328,6 +328,15 @@ export function getImageModelCapabilities(modelAlias: string): ImageModelCapabil
   return imageModelCapabilities.find((entry) => entry.modelAlias === modelAlias) ?? null;
 }
 
+export function matchSelectedImageModel(
+  selectedAlias: string,
+  request: { modelAlias: string; model: string },
+): ImageModelCapabilities | null {
+  if (request.modelAlias !== selectedAlias) return null;
+  const selected = getImageModelCapabilities(selectedAlias);
+  return selected?.legacyModelId === request.model ? selected : null;
+}
+
 export function getImageModelCapabilitiesByLegacyModel(model: string): ImageModelCapabilities | null {
   return imageModelCapabilities.find((entry) => entry.legacyModelId === model) ?? null;
 }

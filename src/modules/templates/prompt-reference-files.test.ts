@@ -144,6 +144,25 @@ describe("prompt reference persistence", () => {
 });
 
 describe("deferred reference cleanup", () => {
+  it("keeps an interrupted cleanup pending and finishes the other claims", async () => {
+    const db = database();
+    const first = file({ state: "deleting", cleanup_token: id });
+    const second = file({
+      id: "22222222-2222-4222-8222-222222222222", state: "deleting", cleanup_token: crypto.randomUUID(),
+      storage_ref: { ...ref, objectKey: "another-file" },
+    });
+    db.admin.rpc.mockResolvedValueOnce({ data: [first, second], error: null })
+      .mockRejectedValueOnce(new Error("lost acknowledgement"))
+      .mockResolvedValueOnce({ error: null });
+    expect(await cleanupPromptReferences(db.admin, "owner")).toEqual({ deleted: 1, pending: 1 });
+
+    const renewed = { ...first, cleanup_token: crypto.randomUUID() };
+    db.admin.rpc.mockResolvedValueOnce({ data: [renewed], error: null }).mockResolvedValueOnce({ error: null });
+    expect(await cleanupPromptReferences(db.admin, "owner")).toEqual({ deleted: 1, pending: 0 });
+    expect(db.admin.rpc).toHaveBeenLastCalledWith("finish_prompt_reference_cleanup", {
+      p_user_id: "owner", p_id: id, p_token: renewed.cleanup_token, p_deleted: true,
+    });
+  });
   it("only deletes rows claimed for this owner and completes their exact lease", async () => {
     const db = database();
     db.admin.rpc.mockResolvedValueOnce({ data: [file({ state: "deleting", cleanup_token: id })], error: null }).mockResolvedValue({ error: null });

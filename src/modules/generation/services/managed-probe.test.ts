@@ -45,6 +45,13 @@ it("allows only the probed gateway operation, model version and settings", async
     ]) {
       expect(requireEvidence({ ...target, settings: { ...standardRender, ...change } })?.status).toBe(409);
     }
+    vi.stubEnv("KAVERO_MODEL_DEPLOYMENTS", JSON.stringify({ [alias]: { ...pin, deployment: "new" } }));
+    expect(requireEvidence(target)?.status).toBe(409);
+    expect(send).toHaveBeenCalledTimes(1);
+    const fresh = await probeManaged(target, 0.05, async () => true);
+    vi.stubEnv("KAVERO_MODEL_EVIDENCE", JSON.stringify([receipt, fresh]));
+    expect(requireEvidence(target)).toBeNull();
+    expect(send).toHaveBeenCalledTimes(2);
     vi.stubEnv("KAVERO_MODEL_DEPLOYMENTS", JSON.stringify({ [alias]: { ...pin, revision: "v2" } }));
     expect(requireEvidence(target)?.status).toBe(409);
   } finally {

@@ -199,7 +199,7 @@ function UserMenu({
           )}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="end" className="z-110">
         <DropdownMenuLabel>
           <span className="block truncate">{displayName}</span>
           {email ? <span className="mt-1 block truncate text-[11px] font-semibold text-white/42">{email}</span> : null}
