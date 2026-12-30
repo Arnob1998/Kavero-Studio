@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GenerationRun, GeneratedImage, ReferenceImage } from "../types";
 import { galleryUrl, mergeHistory } from "../persistence/history";
+import { visibleTo } from "../persistence/recovery";
 import { historyReferences } from "../persistence/history-references";
 import { isSupportedImageMimeType, readFileAsDataUrl } from "../utils/client-helpers";
 
@@ -137,7 +138,7 @@ export function useGenerationHistory(owner: string | null, live: GenerationRun[]
 
   async function open(run: GenerationRun, show: (result: GenerationRun) => void) {
     cancel();
-    if (!owner || (run.ownerId && run.ownerId !== owner)) return;
+    if (!owner || !visibleTo(run, owner)) return;
     if (!run.previewOnly) { show(run); return; }
     const controller = new AbortController();
     selection.current = controller;

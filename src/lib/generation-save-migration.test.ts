@@ -32,3 +32,13 @@ it("packages atomic prompt recovery claims in fresh and upgraded installations",
     expect(readFileSync(script, "utf8")).toContain(filename);
   }
 });
+
+it("installs the private verification receipt table on fresh and upgraded installations", () => {
+  const filename = "202612270002_model_verifications.sql";
+  const migration = readFileSync("supabase/migrations/" + filename,"utf8").replaceAll("\r\n","\n").trim();
+  const schema = readFileSync("supabase/schema.sql","utf8").replaceAll("\r\n","\n");
+  expect(schema.includes(migration)).toBe(true);
+  for (const script of ["scripts/bootstrap-local-supabase.mjs","scripts/bootstrap-compose-supabase.mjs"]) {
+    expect(readFileSync(script,"utf8").includes(filename)).toBe(true);
+  }
+});

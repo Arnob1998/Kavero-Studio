@@ -51,3 +51,35 @@ it("refuses a missing or replacement volume and can resume on the original direc
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+it("rechecks the mounted volume after a missing file lookup before creating the image", async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "kavero-before-create-"));
+  const root = join(scratch, "mounted");
+  try {
+    await mkdir(root);
+    const env = { KAVERO_STORAGE_PROVIDER: "kavero-managed", KAVERO_MANAGED_STORAGE_BACKEND: "local-filesystem", KAVERO_LOCAL_STORAGE_ROOT: root };
+    const owner = randomUUID();
+    const storage = await resolveSaveStorage(owner, {}, undefined, { env });
+    const backend = storage.backend!;
+    const lookup = backend.readObject.bind(backend);
+    vi.spyOn(backend, "readObject").mockImplementationOnce(async request => {
+      try {
+        return await lookup(request);
+      } finally {
+        await rename(root, join(scratch, "original"));
+        await mkdir(root);
+      }
+    });
+    const key = `users/${owner}/generation-saves/${randomUUID()}/${randomUUID()}/image.png`;
+    const ref: StoredObjectRef = {
+      providerId: "kavero-managed", kind: "managed", purpose: "generated-image", objectKey: key,
+      path: key, bucket: "kavero-generated-images", version: 1, status: "available",
+      metadata: { backendProviderId: "local-filesystem", name: "image.png" },
+    };
+    await expect(ensureSaveObject(storage, owner, ref, Buffer.from([1, 2, 3]), "image/png", () => {}))
+      .rejects.toThrow("original storage location");
+    expect(await readdir(root)).toEqual([]);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});

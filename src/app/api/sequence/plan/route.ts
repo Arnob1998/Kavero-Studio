@@ -1,3 +1,4 @@
+import { requireEvidence } from "@/modules/model-providers/server/operation-evidence";
 import { supportsAzureSequencePlanner } from "@/modules/model-providers/catalog";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import type { GenerateContentConfig } from "@google/genai";
@@ -186,6 +187,8 @@ async function handleGateway(input: SequencePlanRequestInput, userId: string, pr
   }, credentials);
   if (!prepared.ok) return createSafeRuntimeCredentialFailureResponse("Sequence planning", prepared);
 
+  const blocked = await requireEvidence({alias:modelAlias, operation:"plan", references:input.references.length, types:input.references.map(item=>item.mimeType)}, prepared.credentialSource, {userId,resolution:credentials});
+  if (blocked) return blocked;
   const client = createLiteLlmClient({ config });
   const startedAt = Date.now();
   const monitoringModel = prepared.monitoringModel ?? catalogEntry?.model ?? null;
@@ -244,6 +247,8 @@ async function handleDirectGemini(input: SequencePlanRequestInput, userId: strin
   }
   if (!apiKey) return jsonError("Add your Gemini API key in Settings before planning a sequence.", 403);
 
+  const blocked = await requireEvidence({alias:entry.modelAlias, operation:"plan", references:input.references.length, types:input.references.map(item=>item.mimeType)}, "direct-gemini", {userId,apiKey});
+  if (blocked) return blocked;
   const contents: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     { text: JSON.stringify(plannerTaskPayload(input), null, 2) },
   ];

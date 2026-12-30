@@ -1,11 +1,12 @@
 "use client";
+import { confirmedOutputs, confirmedRun } from "../persistence/recovery";
 import type { useGenerationQueue } from "./generation-queue";
 import { useEffect, useRef, useState } from "react";
 import { retainSubmission, loadSubmissions, forgetSubmission, type BrowserSubmission } from "../persistence/submission-store";
 import type { SubmissionStatus } from "../services/submission-status";
 import type { GenerateApiResponse, GenerateApiError, GeneratedImage, GenerationRun } from "../types";
 
-export function useGenerationSubmissions(owner: string | null, isCurrentOwner: (owner: string) => boolean, onRestore: (run: GenerationRun) => void, queue?: ReturnType<typeof useGenerationQueue>) {
+export function useGenerationSubmissions(owner: string | null, isCurrentOwner: (owner: string) => boolean, onRestore: (run: GenerationRun) => void, queue?: ReturnType<typeof useGenerationQueue>, recovery?: { run: GenerationRun | null; reconcile: (status: SubmissionStatus) => Promise<void> }) {
   const [records, setRecords] = useState<BrowserSubmission[]>([]);
   const [statuses, setStatuses] = useState<Record<string, SubmissionStatus>>({});
   const [error, setError] = useState<string | null>(null);
@@ -25,14 +26,16 @@ export function useGenerationSubmissions(owner: string | null, isCurrentOwner: (
   }, [owner]);
 
   const jobs = queue?.jobs;
+  const run = recovery?.run;
   useEffect(() => {
-    if (!owner || !jobs?.length) return;
-    const settled = new Set(jobs.filter(job => job.state === "completed" || job.state === "cancelled").map(job => job.client_key));
-    const resolved = records.filter(row => row.ownerId === owner && settled.has(row.clientRunId));
+    if (!owner) return;
+    const resolved = records.filter(row => row.ownerId === owner && (
+      (run && row.clientRunId === run.id && confirmedRun(run, owner)) ||
+      jobs?.some(job => job.client_key === row.clientRunId && job.state === "cancelled")));
     if (!resolved.length) return;
-    setRecords(rows => rows.filter(row => row.ownerId !== owner || !settled.has(row.clientRunId)));
+    setRecords(rows => rows.filter(row => !resolved.includes(row)));
     for (const row of resolved) void forgetSubmission(owner, row.clientRunId).catch(() => {});
-  }, [jobs, owner, records]);
+  }, [jobs, owner, records, run]);
 
   const submit = async (body: Record<string, unknown>, kind: BrowserSubmission["kind"], expectedOwner: string | null) => {
     const account = ownerRef.current, turn = epoch.current;
@@ -67,9 +70,7 @@ export function useGenerationSubmissions(owner: string | null, isCurrentOwner: (
         setRecords(rows => rows.filter(row => row.clientRunId !== key));
         void forgetSubmission(account, key).catch(() => {});
       }
-      const variants = new Set(payload?.images?.map(image => image.variant));
-      if (response.ok && variants.size === Number(body.count) && payload?.saveRecovery?.outputs.length
-        && payload.saveRecovery.outputs.every(output => output.state === "saved")) {
+      if (response.ok && confirmedOutputs(payload, account, Number(body.count))) {
         // Returned and saved results need no unresolved browser notice.
         void forgetSubmission(account, key).then(() => loadSubmissions(account)).then(rows => {
           if (current(account, turn)) setRecords(rows);
@@ -80,20 +81,26 @@ export function useGenerationSubmissions(owner: string | null, isCurrentOwner: (
     } finally { inFlight.current = false; if (current(account, turn)) setActiveKey(null); }
   };
 
-  const check = async (key: string) => {
+  const lookup = async (key: string, quiet: boolean): Promise<SubmissionStatus | undefined> => {
     const account = ownerRef.current, turn = epoch.current;
     if (!account || !current(account, turn)) return;
-    setBusy(key); setError(null);
+    if (!quiet) { setBusy(key); setError(null); }
     try {
       const response = await fetch(`/api/generation-submissions?clientRunId=${encodeURIComponent(key)}`, { cache: "no-store", credentials: "same-origin",
         headers: { "x-kavero-generation-owner": account } });
       const payload = await response.json();
       if (!current(account, turn)) return;
       if (!response.ok || payload.ownerId !== account || payload.clientRunId !== key) throw new Error(payload.error ?? "Submission status could not be verified.");
+      if (!Array.isArray(payload.variants) || !Array.isArray(payload.outputs) || !payload.submissionId) throw new Error("Incomplete submission status.");
       setStatuses(previous => ({ ...previous, [key]: payload }));
-    } catch (cause) { if (current(account, turn)) setError(cause instanceof Error ? cause.message : "Status unavailable. Do not repeat this submission."); }
-    finally { if (current(account, turn)) setBusy(null); }
+      if (!quiet) await recovery?.reconcile(payload);
+      return payload;
+    } catch (cause) { if (!quiet && current(account, turn)) setError(cause instanceof Error ? cause.message : "Status unavailable. Do not repeat this submission."); }
+    finally { if (!quiet && current(account, turn)) setBusy(null); }
   };
+
+  const check = async (key: string) => { await lookup(key, false); };
+  const inspect = (key: string) => lookup(key, true);
 
   const recover = async (key: string) => {
     const account = ownerRef.current, turn = epoch.current, status = statuses[key];
@@ -120,11 +127,10 @@ export function useGenerationSubmissions(owner: string | null, isCurrentOwner: (
       }
       if (unavailable && current(account, turn)) setError("Some saved images could not be read. Check their original storage connection; readable images were retained.");
       if (!images.length || !current(account, turn)) return;
-      restoreRef.current({ ...status.run, ownerId: account, images, saveRecovery: { ownerId: account, batchId: status.submissionId,
-        outputs: available.filter(output => images.some(image => image.id === output.outputId)).map(output => ({ imageId: output.imageId, outputId: output.outputId, state: "saved" })) },
+      restoreRef.current({ ...status.run, ownerId: account, images,
         warnings: ["Recovered confirmed saved images without generating again. Any missing outputs remain unresolved."] });
     } catch (cause) { if (current(account, turn)) setError(cause instanceof Error ? cause.message : "Saved output recovery failed."); }
     finally { if (current(account, turn)) setBusy(null); }
   };
-  return { records: owner ? records.filter(row => row.ownerId === owner && row.clientRunId !== activeKey) : [], statuses: owner ? statuses : {}, error, busy, submit, check, recover };
+  return { records: owner ? records.filter(row => row.ownerId === owner && row.clientRunId !== activeKey) : [], statuses: owner ? statuses : {}, error, busy, submit, check, inspect, recover };
 }

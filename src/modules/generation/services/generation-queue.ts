@@ -1,3 +1,4 @@
+import { settlePartialJob } from "./generation-job-writes";
 import { snapshotSaveDestination } from "../persistence/save-storage";
 import type { GenerateApiResponse } from "../types";
 import { queueEnabled } from "./queue-config";
@@ -52,10 +53,9 @@ export async function settleQueuedSave(admin: Admin, owner: string, batch: strin
       .eq("batch_id", batch).eq("state", "partial").maybeSingle();
     if (!result.data?.result) return;
     const body: GenerateApiResponse = JSON.parse(result.data.result);
+    if (body.saveRecovery?.batchId !== batch) return;
     if (!await reconcileOutputs(admin, owner, body) || !body.images.every(image => image.galleryId)) return;
     body.warnings = body.warnings.filter(message => !message.startsWith("Some images have not been saved yet."));
-    const complete = new Set(body.images.map(image => image.variant)).size === body.settings.count;
-    await admin.from("generation_jobs").update({ result: JSON.stringify(body), state: complete ? "completed" : "partial" })
-      .eq("owner_id", owner).eq("id", result.data.id).eq("state", "partial");
+    await settlePartialJob(admin, owner, result.data.id, batch, body);
   } catch { /* The save is authoritative. Expiry also cleans up temporary results. */ }
 }

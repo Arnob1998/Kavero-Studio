@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 export async function inventory(directory) {
   if (!directory) throw Error("Set KAVERO_LOCAL_STORAGE_ROOT to the mounted managed storage directory.");
   const root = await realpath(directory);
-  const info = await stat(root);
+  const info = await stat(root, { bigint: true });
   if (!info.isDirectory()) throw Error("The managed storage root must be a directory.");
   const physical = createHash("sha256").update(`${root}|${info.dev}|${info.ino}`).digest("hex");
   const manifest = createHash("sha256");

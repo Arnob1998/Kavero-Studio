@@ -1,3 +1,4 @@
+import * as evidence from "@/modules/model-providers/server/operation-evidence";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredObjectRef } from "@/modules/storage/storage-provider";
 import {
@@ -106,7 +107,21 @@ function request(body: Record<string, unknown>) {
   });
 }
 
+// Exercise the existing adapter cases with their prerequisite verification satisfied.
+beforeEach(() => {
+  const checked = vi.spyOn(evidence, "requireEvidence").mockReturnValue(null);
+  return () => checked.mockRestore();
+});
+
 describe("canvas auto segment API", () => {
+  it("blocks unverified image operations before Canvas provider traffic", async () => {
+    vi.mocked(evidence.requireEvidence).mockRestore();
+    const response = await POST(request({assetId:"asset-1"}));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({code:"verification-required"});
+    expect(mocks.generateContent).not.toHaveBeenCalled();
+  });
+
   let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
   let consoleInfoSpy: ReturnType<typeof vi.spyOn>;
 

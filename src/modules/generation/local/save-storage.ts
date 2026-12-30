@@ -33,7 +33,7 @@ export async function resolveLocalSaveDestination(owner: string, admin: unknown,
     // This server-configured data directory is provisioned separately from the
     // application bundle; do not trace its contents into deployment artifacts.
     const root = await realpath(/* turbopackIgnore: true */ configuredRoot);
-    const info = await stat(/* turbopackIgnore: true */ root);
+    const info = await stat(/* turbopackIgnore: true */ root, { bigint: true });
     if (!info.isDirectory()) throw new Error("local-save-storage-not-ready");
     location = `${root}|device=${info.dev}|inode=${info.ino}`;
   } else {

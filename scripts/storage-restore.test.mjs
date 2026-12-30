@@ -4,7 +4,7 @@ import { cp, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/prom
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inventory, snapshot, verify } from "./storage-restore.mjs";
-import { managedSaveLocation } from "@/modules/storage/managed/restore-location";
+import { bindManagedSaveLocation, managedSaveLocation } from "@/modules/storage/managed/restore-location";
 
 let dir, source, target;
 beforeEach(async () => {
@@ -24,6 +24,11 @@ it("preserves the original save identity only on the verified mount across resto
   const manifest = snapshot(original);
   expect(copy.physical).not.toBe(original.physical);
   const mapping = verify(copy, manifest);
+  const restored = await bindManagedSaveLocation("local-filesystem", {
+    KAVERO_LOCAL_STORAGE_ROOT: target, KAVERO_VERIFIED_STORAGE_RESTORE: mapping,
+  });
+  expect(restored.location).toBe(original.physical);
+  await restored.assertLocation();
   expect(managedSaveLocation(copy.physical)).toBe(copy.physical);
   expect(managedSaveLocation(copy.physical, mapping)).toBe(original.physical);
   expect(snapshot(copy, mapping)).toBe(manifest);

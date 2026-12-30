@@ -6,7 +6,7 @@ export type ModelProviderPreferenceSelection = {
   imageGenerationModelAlias: string;
 };
 
-export type ModelProviderPreferenceInput = Partial<ModelProviderPreferenceSelection>;
+export type ModelProviderPreferenceInput = Partial<ModelProviderPreferenceSelection> & { registeredModels?: import("zod").infer<typeof import("./registry").registrations> };
 
 export type ModelProviderPreferenceValidation =
   | { ok: true }
@@ -113,6 +113,7 @@ export function mergeModelProviderPreferences(
     selection: nextSelection,
     preferences: {
       ...current,
+      ...(input.registeredModels ? { registeredModels: input.registeredModels } : {}),
       modelProviders: {
         ...currentModelProviders,
         ...nextSelection,

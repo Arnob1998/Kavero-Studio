@@ -6,14 +6,10 @@ import { AlertDialog } from "@/components/base/modal/modal";
 import { Button, ButtonLink } from "@/components/base/buttons/button";
 import { LinkButton } from "@/components/base/buttons/link-button";
 import { Notification } from "@/components/base/notification/notification";
-import { BrandMark } from "@/components/brand";
+import { StorageProviderIcon } from "@/modules/storage/components/storage-provider-icon";
 import { cx } from "@/utils/cx";
 import { storageSettingsUrl, type StorageConnectionPhase, type StorageConnectionStatus, type StorageNotice } from "@/modules/storage/connection";
-export function StorageProviderIcon({ provider = "google-drive", className }: { provider?: "google-drive" | "kavero-managed"; className?: string }) {
-  return <span aria-hidden className={cx("inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-border-button-default bg-background-primary-default p-2", className)}>
-    {provider === "google-drive" ? <img src="/icons/brands/google-drive.svg" alt="" className="size-full object-contain" /> : <BrandMark className="size-full gap-1" tileClassName="bg-foreground-icon-primary" />}
-  </span>;
-}
+
 export function StorageSpinner({ className }: { className?: string }) { return <RiLoader4Line aria-hidden className={cx("animate-spin", className)} />; }
 const labels: Record<StorageConnectionPhase, string> = { checking: "Checking connection", disconnected: "Not connected", connected: "Connected", reconnect: "Reconnect needed", "missing-folder": "Folder unavailable", unavailable: "Status unavailable", managed: "Managed by Kavero" };
 export interface StorageViewProps {

@@ -60,6 +60,8 @@ On self-hosted Studio, keep the web app and workers on the same storage configur
 
 ## Rehearse a managed filesystem restore
 
+**Upgrading from rounded filesystem IDs.** Older versions could round large directory IDs, especially on Windows. Finish pending local generation saves before upgrading. For pending Gallery saves, take the source snapshot below with the old version and verify it with the new version before reopening writes. If a pinned save or restore mapping stops matching, keep the original volume and backup. Do not edit the recorded ID or bypass verification.
+
 Use this procedure for Gallery generation saves on the local filesystem. Back up the database, managed files, Supabase objects, configuration and encryption material together. Store secrets separately from logs and public build artifacts. Keep private account connections and credentials out of staging. A database dump alone cannot reconstruct external files.
 
 1. Close writes and new submissions. Allow active work and saves to finish. Stop every worker and scheduler. Confirm there are no active jobs in the database. Record queued IDs separately. If dispatch might already have happened, reconcile the provider receipt before allowing a retry. Never run the original and restored workers on the same backlog.

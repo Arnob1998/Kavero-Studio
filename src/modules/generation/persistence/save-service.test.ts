@@ -1,3 +1,7 @@
+import { mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createLocalFilesystemStorageBackend } from "@/modules/storage/backends/local-filesystem/local-filesystem-backend";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { persistDurableGeneratedImages, attemptGeneratedSave } from "./save-service";
 import { bytesSHA } from "./save-storage";
@@ -137,4 +141,51 @@ it("does not send an unbound job to storage that was connected later", async () 
   expect(result.warning).toBeTruthy();
   expect(db.rpc).not.toHaveBeenCalled();
   expect(mocks.resolve).not.toHaveBeenCalled();
+});
+
+it("keeps metadata off a replacement volume and resumes the pair on the original volume", async () => {
+  const db = database();
+  const real = await vi.importActual<typeof import("./save-storage")>("./save-storage");
+  mocks.resolve.mockImplementation(real.resolveSaveStorage);
+  mocks.mapping.mockImplementation(real.createSaveMapping);
+  mocks.ensure.mockImplementation(real.ensureSaveObject);
+
+  const sandbox = await mkdtemp(join(tmpdir(), "kavero-save-pair-"));
+  const root = join(sandbox, "mounted");
+  const original = join(sandbox, "original");
+  try {
+    await mkdir(root);
+    const backend = createLocalFilesystemStorageBackend({ root });
+    const upload = backend.uploadObject.bind(backend);
+    const writes: string[] = [];
+    backend.uploadObject = async request => {
+      const receipt = await upload(request);
+      writes.push(request.purpose);
+      if (writes.length === 1) {
+        await rename(root, original);
+        await mkdir(root);
+      }
+      return receipt;
+    };
+    const env = { KAVERO_STORAGE_PROVIDER: "kavero-managed", KAVERO_LOCAL_STORAGE_ROOT: root, KAVERO_MANAGED_STORAGE_BACKEND: "local-filesystem" };
+    const options = { env, managedBackend: backend };
+    const first = await persistDurableGeneratedImages(input, options);
+    expect(first.saved).toBe(0);
+    expect(first.recovery?.outputs[0].state).toBe("failed");
+    expect(writes).toEqual(["generated-image"]);
+    expect(await readdir(root)).toEqual([]);
+
+    const imageId = first.recovery!.outputs[0].imageId;
+    const mapping = db.outputs.get(imageId)!.object_mapping!;
+    await rename(root, join(sandbox, "replacement"));
+    await rename(original, root);
+    env.KAVERO_STORAGE_PROVIDER = "google-drive";
+    const retry = await attemptGeneratedSave(db.admin, owner, imageId, Buffer.from([1, 2, 3]), options);
+    expect(retry.save).toMatchObject({ state: "saved", imageId, outputId: "output-a" });
+    expect(writes).toEqual(["generated-image", "generated-metadata"]);
+    expect(await readFile(join(root, mapping.imageRef.objectKey))).toEqual(Buffer.from([1, 2, 3]));
+    expect(await readFile(join(root, mapping.metadataRef.objectKey), "utf8")).toBe(mapping.metadataBody);
+  } finally {
+    await rm(sandbox, { recursive: true, force: true });
+  }
 });

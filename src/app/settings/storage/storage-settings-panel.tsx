@@ -1,9 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DeploymentProfile } from "@/lib/deployment-profile";
-import { storageConnectionPhase, storageConnectionSchema, storageReturnPath, type StorageConnectionStatus, type StorageNotice } from "@/modules/storage/connection";
+import { storageConnectionAction, storageConnectionPhase, storageConnectionSchema, storageReturnPath, type StorageConnectionStatus, type StorageNotice } from "@/modules/storage/connection";
 import { StorageView } from "./storage-view";
-import { StorageDialog } from "./storage-dialog";
+import { StorageDialog } from "@/modules/storage/components/storage-dialog";
 export function StorageSettingsPanel({ deploymentProfile = "cloud", chooser = false, local = false, driveEnabled = true, managed = deploymentProfile === "local-first", next = "/settings/storage", initialResult }: { deploymentProfile?: DeploymentProfile; chooser?: boolean; local?: boolean; driveEnabled?: boolean; managed?: boolean; next?: string; initialResult?: "connected" | "error" }) {
   const safeNext = storageReturnPath(next);
   const [status, setStatus] = useState<StorageConnectionStatus | null>(null);
@@ -47,5 +47,5 @@ export function StorageSettingsPanel({ deploymentProfile = "cloud", chooser = fa
   }
   return <><StorageView onSwitch={() => setSwitching(true)} chooser={chooser} local={local} driveEnabled={driveEnabled} confirmDrive={managed && initialResult === "connected"} phase={managed ? "managed" : checking ? "checking" : unavailable ? "unavailable" : storageConnectionPhase(status)} status={status} notice={notice} isConnecting={false} isDisconnecting={disconnecting} confirmDisconnect={confirmDisconnect} next={safeNext} signInRequired={signInRequired}
     onConnect={() => setConnecting(true)} onCheck={() => { setConfirmDisconnect(false); void load(); }} onAskDisconnect={() => { setNotice(null); setConfirmDisconnect(true); }} onCloseDisconnect={() => { setConfirmDisconnect(false); setNotice(null); }} onDisconnect={disconnect} />
-    {(connecting || switching) && <StorageDialog next={safeNext} reconnect={!switching && (!!status?.reconnectRequired || status?.connection?.folderStatus === "missing")} close={() => { setConnecting(false); setSwitching(false); }} />}</>;
+    {(connecting || switching) && <StorageDialog next={safeNext} reconnect={!switching && storageConnectionAction(status) === "reconnect"} close={() => { setConnecting(false); setSwitching(false); }} />}</>;
 }

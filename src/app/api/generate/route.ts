@@ -1,6 +1,7 @@
+import { requireEvidence } from "@/modules/model-providers/server/operation-evidence";
 import { checkGenerationRate } from "@/lib/generation-rate";
 import { createClient } from "@/lib/supabase/server";
-import { executeGeneration, jsonError, loadImageModelSelection, parseGenerateInput, staleModelSelectionResponse } from "@/modules/generation/services/execute-generation";
+import { executeGeneration, jsonError, loadImageModelSelection, parseGenerateInput } from "@/modules/generation/services/execute-generation";
 import { enqueueGeneration } from "@/modules/generation/services/generation-queue";
 import { queueEnabled } from "@/modules/generation/services/queue-config";
 
@@ -27,9 +28,10 @@ export async function POST(request: Request): Promise<Response> {
   if (!selection) return jsonError("Unable to load image generation model settings.", 500);
   if (request.headers.get("Prefer") === "respond-async" && queueEnabled()) {
     if (expectedOwner !== user.id) return jsonError("Check your account before queueing.", 409);
-    const parsed = await parseGenerateInput(request);
+    const parsed = await parseGenerateInput(request, selection);
     if ("response" in parsed) return parsed.response;
-    if (parsed.input.modelAlias !== selection.modelAlias) return staleModelSelectionResponse(selection);
+    const blocked = await requireEvidence({alias:selection.modelAlias, operation:"text-to-image", settings:parsed.input}, undefined, {userId:user.id});
+    if (blocked) return blocked;
     return enqueueGeneration(user.id, parsed.input);
   }
   return executeGeneration(request, user.id, selection);

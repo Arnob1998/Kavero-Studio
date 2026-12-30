@@ -105,6 +105,23 @@ describe("deleteGalleryGeneration", () => {
     expect(mockDeleteGoogleDriveGeneratedImageFiles).toHaveBeenCalledWith({ userId: "user-1", fileIds: ["original", "late-file"] });
   });
 
+  it("keeps the whole folder if a late variant uses an unsupported provider", async () => {
+    const first = { id: "first", drive_file_id: "original", drive_status: "available" };
+    const late = {
+      id: "late",
+      storage_ref: storageRef({ providerId: "s3-compatible", kind: "managed", externalId: null }),
+    };
+    const supabase = createMockSupabase({ data: [first, late] });
+    supabase.__mocks.selectEqMock.mockResolvedValueOnce({ data: [first] });
+
+    const result = await deleteGalleryGeneration(supabase, "user-1", "gen-1", true);
+
+    expect(result).toMatchObject({ success: false, status: 409 });
+    expect(mockDeleteGoogleDriveGeneratedImageFiles).not.toHaveBeenCalled();
+    expect(mockDeleteStorageObjects).not.toHaveBeenCalled();
+    expect(supabase.__mocks.fromMock).not.toHaveBeenCalledWith("generation_runs");
+  });
+
   it("returns 500 if loading images fails", async () => {
     const supabase = createMockSupabase({ error: new Error("DB error") });
     const result = await deleteGalleryGeneration(supabase, "user-1", "gen-1", false);

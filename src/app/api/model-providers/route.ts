@@ -1,4 +1,6 @@
 import { planStatus } from "@/modules/chatgpt/local";
+import { hasEvidence, standardRender } from "@/modules/model-providers/server/operation-evidence";
+import { registrations, listRegistrations } from "@/modules/model-providers/registry";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -19,11 +21,12 @@ import type { AzureOpenAiBaseModel } from "@/lib/provider-key-registry";
 
 const modelProviderSettingsSchema = z
   .object({
+    registeredModels: registrations.optional(),
     chatOrchestrationModelAlias: z.string().trim().min(1).max(200).optional(),
     imageGenerationModelAlias: z.string().trim().min(1).max(200).optional(),
   })
   .refine(
-    (value) => value.chatOrchestrationModelAlias || value.imageGenerationModelAlias,
+    (value) => value.registeredModels || value.chatOrchestrationModelAlias || value.imageGenerationModelAlias,
     "At least one model alias is required.",
   );
 
@@ -39,11 +42,20 @@ function settingsPayload(
   const selection = getResolvedModelProviderPreferences(preferences);
   const gatewayConfig = getModelGatewayConfig();
   const credentialMode = getModelGatewayCredentialMode();
+  const available = getAvailableBrowserModelCatalog({ gateway: gatewayConfig, credentialMode, activeProviderKeyIds, azureChatBaseModel });
+  const managed = (alias:string) => available.some(model => model.modelAlias === alias && model.availability.source === "admin-environment");
+  const planner = selection.chatOrchestrationModelAlias;
+  const renderer = selection.imageGenerationModelAlias;
 
   return {
+    registeredModels: listRegistrations(preferences),
     gateway: getSafeGatewayStatus(gatewayConfig),
     credentialMode,
-    catalog: getAvailableBrowserModelCatalog({ gateway: gatewayConfig, credentialMode, activeProviderKeyIds, azureChatBaseModel }),
+    catalog: available,
+    verification: {
+      planner: managed(planner) && hasEvidence({alias:planner, operation:"plan", references:0}),
+      renderer: managed(renderer) && hasEvidence({alias:renderer, operation:"text-to-image", settings:standardRender}),
+    },
     defaults: {
       chatOrchestrationModelAlias: DEFAULT_CHAT_ORCHESTRATION_MODEL_ALIAS,
       imageGenerationModelAlias: DEFAULT_IMAGE_GENERATION_MODEL_ALIAS,
@@ -107,6 +119,8 @@ async function loadPreferences(supabase: Awaited<ReturnType<typeof createClient>
 export async function GET(request?: Request) {
   const context = await getAuthenticatedContext();
   if ("response" in context) return context.response;
+  const expectedOwner = request?.headers.get("X-Kavero-Owner");
+  if (expectedOwner && expectedOwner !== context.user.id) return NextResponse.json({error:"Account changed."}, {status:409});
 
   try {
     const [preferences, activeProviderKeyIds] = await Promise.all([
@@ -129,6 +143,8 @@ async function save(request: Request) {
 
   const context = await getAuthenticatedContext();
   if ("response" in context) return context.response;
+  const expectedOwner = request?.headers.get("X-Kavero-Owner");
+  if (expectedOwner && expectedOwner !== context.user.id) return NextResponse.json({error:"Account changed."}, {status:409});
 
   try {
     const [currentPreferences, activeProviderKeyIds] = await Promise.all([

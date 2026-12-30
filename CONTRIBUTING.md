@@ -2,6 +2,8 @@
 
 Bug reports, documentation improvements and code contributions are welcome.
 
+Before changing behavior, find the [decision owner and verification steps](documentation/development.md#architecture). Update the relevant entry when a responsibility moves.
+
 ## Get oriented
 
 Read the [development guide](documentation/development.md) for setup, hot reload, architecture and commands. Read [upgrading](documentation/upgrading.md) before changing an existing database.
@@ -17,7 +19,7 @@ Discuss large changes in an issue before investing in a broad implementation. Ke
 Run checks appropriate to your change:
 
 ```bash
-pnpm exec tsc --noEmit
+pnpm run check:quality
 pnpm test
 pnpm build
 ```

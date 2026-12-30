@@ -1,3 +1,5 @@
+vi.mock("@/modules/model-providers/server/account-evidence", () => ({ resolveRuntime: async () => "gateway-env", receiptStore: vi.fn() }));
+import * as evidence from "@/modules/model-providers/server/operation-evidence";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { getUser, maybeSingle, save, load, getResolvedModelProviderPreferences, validateSequenceCapabilities } = vi.hoisted(() => ({
@@ -64,6 +66,8 @@ const input = {
   },
 };
 
+const render = { ...evidence.standardRender, referenceImages: [{ id: "reference-1", mimeType: "image/png" }] };
+
 function post(body: unknown = input) {
   return new Request("http://localhost/api/sequence/runs", {
     method: "POST",
@@ -92,7 +96,86 @@ beforeEach(() => {
   save.mockImplementation(async (record) => ({ status: "saved", record }));
 });
 
+// Existing transport and persistence cases assume the deployment passed its probe.
+beforeEach(() => {
+  const checked = vi.spyOn(evidence, "requireSequenceEvidence").mockReturnValue(null);
+  return () => checked.mockRestore();
+});
+
 describe("sequence run freeze API", () => {
+  it("rejects missing or changed frame inputs before reserving an image call", async () => {
+    await POST(post());
+    const frozen = save.mock.calls[0][0];
+    load.mockResolvedValueOnce(frozen);
+    await PUT(put({ action: "start", sequenceId: frozen.id, expectedVersion: 1 }));
+    const running = save.mock.calls.at(-1)![0];
+    load.mockResolvedValue(running);
+    const start = {
+      action: "attempt-start", sequenceId: frozen.id, expectedVersion: running.version,
+      frameId: "frame-1", attemptId: "66666666-6666-4666-8666-666666666666",
+    };
+    expect((await PUT(put(start))).status).toBe(400);
+    for (const referenceImages of [
+      [], [{ id: "other", mimeType: "image/png" }], [{ id: "reference-1", mimeType: "image/jpeg" }],
+    ]) {
+      const response = await PUT(put({ ...start, render: { ...render, referenceImages } }));
+      expect(response.status).toBe(409);
+    }
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])("checks frame settings and deployment before counting an attempt (extra planner reference: %s)", async (extraReference) => {
+    const references = extraReference
+      ? [...input.references, { ...input.references[0], id: "reference-2", label: "Style", role: "style", mimeType: "image/jpeg", dataUrl: "data:image/jpeg;base64,Qg==" }]
+      : input.references;
+    await POST(post({ ...input, references }));
+    const frozen = save.mock.calls[0][0];
+    load.mockResolvedValueOnce(frozen);
+    await PUT(put({ action: "start", sequenceId: frozen.id, expectedVersion: 1 }));
+    const running = save.mock.calls.at(-1)![0];
+    load.mockResolvedValue(running);
+    vi.mocked(evidence.requireSequenceEvidence).mockRestore();
+    const pins = {
+      [input.plannerModelAlias]: { revision: "v1", deployment: "planner" },
+      [input.imageModelAlias]: { revision: "v1", deployment: "renderer" },
+    };
+    vi.stubEnv("KAVERO_MODEL_GATEWAY", "litellm");
+    vi.stubEnv("KAVERO_LITELLM_BASE_URL", "http://localhost:4000");
+    vi.stubEnv("KAVERO_LITELLM_API_KEY", "fixture");
+    vi.stubEnv("KAVERO_LITELLM_ROUTING_SECRET", "x".repeat(43));
+    vi.stubEnv("KAVERO_MODEL_DEPLOYMENTS", JSON.stringify(pins));
+    try {
+      const frame = { ...render, aspectRatio: "1:1" };
+      const receipt = (target: evidence.Target) => {
+        const scope = evidence.probeScope(target);
+        expect(scope).toBeTruthy();
+        return { version: 1, scope, output: "a".repeat(64) };
+      };
+      const planner = receipt({ alias: input.plannerModelAlias, operation: "plan", references: references.length, types: references.map(item => item.mimeType) });
+      const image = (settings: typeof render) => receipt({ alias: input.imageModelAlias, operation: "text-to-image", settings });
+      const request = () => PUT(put({
+        action: "attempt-start", sequenceId: frozen.id, expectedVersion: running.version, frameId: "frame-1",
+        attemptId: "66666666-6666-4666-8666-666666666666", render: frame,
+      }));
+      vi.stubEnv("KAVERO_MODEL_EVIDENCE", JSON.stringify([planner, image(render)]));
+      const missing = await request();
+      expect(missing.status).toBe(409);
+      expect(await missing.json()).toMatchObject({ code: "verification-required" });
+      expect(save).toHaveBeenCalledTimes(2);
+
+      vi.stubEnv("KAVERO_MODEL_EVIDENCE", JSON.stringify([planner, image(frame)]));
+      vi.stubEnv("KAVERO_MODEL_DEPLOYMENTS", JSON.stringify({ ...pins, [input.imageModelAlias]: { revision: "v2", deployment: "renderer" } }));
+      expect((await request()).status).toBe(409);
+      expect(save).toHaveBeenCalledTimes(2);
+      vi.stubEnv("KAVERO_MODEL_DEPLOYMENTS", JSON.stringify(pins));
+      const allowed = await request();
+      expect(allowed.status).toBe(200);
+      expect((await allowed.json()).sequence.execution.imageCallsUsed).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("authenticates before parsing or persistence", async () => {
     getUser.mockResolvedValue({ data: { user: null }, error: null });
     const response = await POST(new Request("http://localhost/api/sequence/runs", { method: "POST", body: "{" }));
@@ -196,7 +279,7 @@ describe("sequence run freeze API", () => {
 
     const attemptId = "33333333-3333-4333-8333-333333333333";
     load.mockResolvedValueOnce(running);
-    await PUT(put({ action: "attempt-start", sequenceId: frozen.id, expectedVersion: 2, frameId: "frame-1", attemptId }));
+    await PUT(put({ action: "attempt-start", render, sequenceId: frozen.id, expectedVersion: 2, frameId: "frame-1", attemptId }));
     const attempting = save.mock.calls.at(-1)?.[0];
 
     const generatedImageId = "44444444-4444-4444-8444-444444444444";
@@ -261,7 +344,7 @@ describe("sequence run freeze API", () => {
     const running = save.mock.calls.at(-1)?.[0];
     const attemptId = "66666666-6666-4666-8666-666666666666";
     load.mockResolvedValueOnce(running);
-    await PUT(put({ action: "attempt-start", sequenceId: frozen.id, expectedVersion: 2, frameId: "frame-1", attemptId }));
+    await PUT(put({ action: "attempt-start", render, sequenceId: frozen.id, expectedVersion: 2, frameId: "frame-1", attemptId }));
     const attempting = save.mock.calls.at(-1)?.[0];
     load.mockResolvedValueOnce({
       ...attempting,
@@ -275,18 +358,38 @@ describe("sequence run freeze API", () => {
       attempts: [{ status: "failed", retryable: false, errorCode: "provider_outcome_unknown" }],
     });
   });
-  it("never accepts a client retry flag as proof of non-execution and recovers a late saved original frame", async () => {
+  it.each([false, true])("blocks repeat dispatch and recovers the original frame after failure (cancelled: %s)", async (cancelled) => {
     await POST(post()); const frozen = save.mock.calls[0][0]; load.mockResolvedValueOnce(frozen);
     await PUT(put({ action: "start", sequenceId: frozen.id, expectedVersion: 1 }));
     const running = save.mock.calls.at(-1)?.[0], attemptId = "77777777-7777-4777-8777-777777777777";
     load.mockResolvedValueOnce(running);
-    await PUT(put({ action: "attempt-start", sequenceId: frozen.id, expectedVersion: 2, frameId: "frame-1", attemptId }));
-    const attempting = save.mock.calls.at(-1)?.[0]; load.mockResolvedValueOnce(attempting);
-    const failure = await PUT(put({ action: "attempt-failure", sequenceId: frozen.id, expectedVersion: 3, attemptId, errorCode: "network_error", retryable: true }));
+    await PUT(put({ action: "attempt-start", render, sequenceId: frozen.id, expectedVersion: 2, frameId: "frame-1", attemptId }));
+    let attempting = save.mock.calls.at(-1)?.[0];
+    if (cancelled) {
+      load.mockResolvedValueOnce(attempting);
+      const cancel = await PUT(put({ action: "cancel", sequenceId: frozen.id, expectedVersion: attempting.version }));
+      expect(cancel.status).toBe(200);
+      attempting = (await cancel.json()).sequence;
+    }
+    load.mockResolvedValueOnce(attempting);
+    const failure = await PUT(put({ action: "attempt-failure", sequenceId: frozen.id, expectedVersion: attempting.version, attemptId, errorCode: "network_error", retryable: true }));
     expect(failure.status).toBe(200); const failed = save.mock.calls.at(-1)?.[0]; expect(failed.attempts[0].retryable).toBe(false);
     load.mockResolvedValueOnce({ ...failed, execution: { ...failed.execution, status: "running" } });
-    const repeat = await PUT(put({ action: "attempt-start", sequenceId: frozen.id, expectedVersion: failed.version, frameId: "frame-1", attemptId: "88888888-8888-4888-8888-888888888888" }));
+    const repeat = await PUT(put({ action: "attempt-start", render, sequenceId: frozen.id, expectedVersion: failed.version, frameId: "frame-1", attemptId: "88888888-8888-4888-8888-888888888888" }));
     expect(repeat.status).toBe(409);
+    load.mockResolvedValueOnce(failed);
+    const resume = await PUT(put({ action: "resume", sequenceId: frozen.id, expectedVersion: failed.version }));
+    expect(resume.status).toBe(409);
+    expect(failed.execution.status).toBe(cancelled ? "cancelled" : "failed");
+    load.mockResolvedValueOnce(failed);
+    const restart = await PUT(put({ action: "start", sequenceId: frozen.id, expectedVersion: failed.version }));
+    expect(restart.status).toBe(409);
+    const beforeRecovery = save.mock.calls.length;
+    load.mockResolvedValueOnce(failed);
+    maybeSingle.mockResolvedValueOnce({ data: null, error: null });
+    const missing = await PUT(put({ action: "recover", sequenceId: frozen.id, expectedVersion: failed.version }));
+    expect(missing.status).toBe(409);
+    expect(save).toHaveBeenCalledTimes(beforeRecovery);
     const plan = failed.planRevisions[0];
     load.mockResolvedValueOnce(failed);
     maybeSingle.mockResolvedValueOnce({ data: { id: "saved-run", settings: { sequenceContext: { sequenceId: frozen.id, planRevisionId: plan.id, frameId: "frame-1", framePosition: 1, attemptId, referenceIds: ["reference-1"], sourceOutputIds: [] } } }, error: null });
@@ -294,8 +397,14 @@ describe("sequence run freeze API", () => {
     const recovered = await PUT(put({ action: "recover", sequenceId: frozen.id, expectedVersion: failed.version }));
     expect(recovered.status).toBe(200);
     const restored = (await recovered.json()).sequence;
+    expect(restored.execution).toMatchObject({ status: cancelled ? "cancelled" : "running", nextFrameId: "frame-2" });
+    expect(restored.version).toBe(failed.version + 1);
     expect(restored.execution.imageCallsUsed).toBe(1); expect(restored.outputs[0].generatedImageId).toBe("saved-original-image");
     expect(restored.attempts).toHaveLength(1); expect(restored.attempts[0]).toMatchObject({ id: attemptId, status: "succeeded" });
+    load.mockResolvedValueOnce(restored);
+    const duplicate = await PUT(put({ action: "recover", sequenceId: frozen.id, expectedVersion: restored.version }));
+    expect(duplicate.status).toBe(409);
+    expect(save).toHaveBeenCalledTimes(beforeRecovery + 1);
   });
 
 });

@@ -5,14 +5,14 @@ import { RiArrowRightUpLine, RiArrowRightLine } from "@remixicon/react";
 import { Button, ButtonLink } from "@/components/base/buttons/button";
 import { Modal, ModalHeader, ModalBody, ModalFooter } from "@/components/base/modal/modal";
 import { storageConnectUrl, storageResultUrl, storageReturnPath } from "@/modules/storage/connection";
-import { StorageProviderIcon } from "./storage-view";
-import { startStorageConnection } from "./start-storage-connection";
+import { StorageProviderIcon } from "./storage-provider-icon";
+import { startStorageConnection } from "../start-storage-connection";
 import { cx } from "@/utils/cx";
 import { RadioGroup } from "@/components/base/radio/radio";
 import { RadioCard } from "@/components/base/radio/radio-card";
 import { RiHardDrive2Line } from "@remixicon/react";
 import { storageSettingsUrl } from "@/modules/storage/connection";
-import { chooseStorage, storageOptions } from "./storage-actions";
+import { chooseStorage, storageOptions } from "../storage-actions";
 
 type Props = { next: string; label?: string; reconnect?: boolean; onLeaveDraft?: () => void };
 

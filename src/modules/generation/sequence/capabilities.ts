@@ -1,5 +1,4 @@
-import { getModelCatalogEntry } from "@/modules/model-providers/catalog";
-import { getImageModelCapabilities } from "@/modules/model-providers/image-capabilities";
+import { getCatalogModelFacts } from "@/modules/model-providers/catalog";
 import type { SequencePlannerCapabilities } from "@/modules/model-providers/types";
 
 export type SequenceCapabilityIssueCode =
@@ -30,7 +29,7 @@ export function validateSequenceCapabilities(input: {
   executionUsesReferences?: boolean;
 }): SequenceCapabilityIssue[] {
   const issues: SequenceCapabilityIssue[] = [];
-  const planner = getModelCatalogEntry(input.plannerModelAlias);
+  const planner = getCatalogModelFacts(input.plannerModelAlias);
   const plannerCapability = planner?.capabilities.sequencePlanner;
 
   if (!planner || !planner.capabilities.slots.includes("chatOrchestration")) {
@@ -44,7 +43,7 @@ export function validateSequenceCapabilities(input: {
     issues.push(...validatePlannerImages(planner.displayLabel, plannerCapability.imageInput, input.plannerImages ?? []));
   }
 
-  const imageModel = getImageModelCapabilities(input.imageModelAlias);
+  const imageModel = getCatalogModelFacts(input.imageModelAlias)?.image;
   if (!imageModel) {
     issues.push({ code: "unknown-image-model", message: "Unknown sequence image model." });
   } else {

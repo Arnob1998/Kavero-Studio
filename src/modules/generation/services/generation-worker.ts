@@ -1,3 +1,4 @@
+import { claimedJobWrites } from "./generation-job-writes";
 import { randomUUID } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { executeGeneration, loadImageModelSelection } from "./execute-generation";
@@ -15,21 +16,19 @@ export function compactResult(response: GenerateApiResponse, input: GenerateRequ
   });
   const complete = images.every(image => image.galleryId) && new Set(images.map(image => image.variant)).size === input.count;
   const { prompt, sourceGenerationId, sourceImageId, quality, background } = input;
-  return { state: complete ? "completed" : "partial", body: { ...response, images, prompt, sourceGenerationId, sourceImageId, quality, background } };
+  return { state: complete ? "completed" as const : "partial" as const, body: { ...response, images, prompt, sourceGenerationId, sourceImageId, quality, background } };
 }
 
 async function processJob(admin: Admin, job: Job, runner: string) {
   const owner = job.owner_id;
   const controller = new AbortController();
-  const update = (values: Record<string, unknown>) => admin.from("generation_jobs").update(values)
-    .eq("id", job.id).eq("owner_id", owner).eq("runner", runner).is("finished_at", null);
+  const writes = claimedJobWrites(admin, job, runner);
   let checking = false;
   async function pulse() {
     if (checking) return;
     checking = true;
     try {
-      const { data, error } = await update({ heartbeat: new Date().toISOString() }).select("cancel_requested")
-        .abortSignal(AbortSignal.timeout(8000)).maybeSingle();
+      const { data, error } = await writes.heartbeat();
       if (error || !data || data.cancel_requested) controller.abort();
     } catch { controller.abort(); } finally { checking = false; }
   }
@@ -44,7 +43,7 @@ async function processJob(admin: Admin, job: Job, runner: string) {
     controller.signal.throwIfAborted();
     const response = await executeGeneration(request, owner, selection, async () => {
       // Saving a positive result takes precedence over a late stop request.
-      try { await update({ state: "saving" }).abortSignal(AbortSignal.timeout(5000)); }
+      try { await writes.saving(); }
       catch { /* A progress update must never prevent saving an image. */ }
     }, saveDestination ?? null);
     const body = await response.json();
@@ -54,14 +53,12 @@ async function processJob(admin: Admin, job: Job, runner: string) {
         body.details?.code === "generation-submission-exists")) {
       throw new Error("Unconfirmed generation");
     }
-    const outcome = response.ok ? compactResult(body, input) : { state: "failed", body };
-    const result = JSON.stringify(outcome.body);
-    const finished = await update({ state: outcome.state, result, http_status: response.status, batch_id: body.saveRecovery?.batchId ?? null,
-      payload: null, runner: null, finished_at: new Date().toISOString() });
+    const outcome = response.ok ? compactResult(body, input) : { state: "failed" as const, body };
+    const finished = await writes.finish(outcome.state, outcome.body, response.status);
     if (finished.error) throw new Error("Result unavailable");
   } catch {
     // Do not replay an ambiguous provider call, including after losing the completion write.
-    await update({ state: "interrupted", runner: null, payload: null, finished_at: new Date().toISOString() });
+    await writes.interrupt();
   } finally { clearInterval(timer); }
 }
 

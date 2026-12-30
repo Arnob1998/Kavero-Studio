@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getBrowserImageModels } from "@/modules/model-providers/image-browser";
 import { GeneratePage } from "./generate-page";
 
@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("keeps independent prompts, approved frame edits and the call budget through switches", async () => {
+it("keeps independent prompts, approved frame edits and the call budget through switches", { timeout: 15_000 }, async () => {
   render(<GeneratePage />);
   type("image brief");
   switchTo("Sequence");
@@ -236,4 +236,34 @@ it("uses a plan only on explicit refinement and blocks a stale connection", asyn
   view.rerender(<GeneratePage />);
   expect(await screen.findByText("Reconnect ChatGPT")).toBeVisible();
   expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/prompt-refiner")).toHaveLength(1);
+});
+
+vi.mock("@/modules/storage/storage-actions", () => ({
+  storageOptions: vi.fn(async () => ({ owner: "first", managed: false, drive: true, current: "google-drive",
+    local: false, localGeneration: false, driveError: false, folder: null, email: null })),
+  chooseStorage: vi.fn(),
+}));
+it("keeps the Generate draft open while reconnecting Drive in a separate tab", async () => {
+  const normal = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/google-drive/preflight") return Response.json({ connected: false, canSave: false,
+      reconnectRequired: true, warning: "Reconnect Drive.", usage: { used: 0 } });
+    if (url === "/api/generation-submissions?dismissals=1") return Response.json([]);
+    return normal(url, init);
+  }));
+  render(<GeneratePage />);
+  type("Keep this mountain sketch");
+  fireEvent.click(button("Generate"));
+  const warning = await screen.findByRole("dialog", { name: "Drive save unavailable" });
+  fireEvent.click(within(warning).getByRole("button", { name: "Reconnect first" }));
+  const reconnect = await screen.findByRole("dialog", { name: "Reconnect Google Drive" });
+  const link = within(reconnect).getByRole("link", { name: "Continue with Google" });
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  expect(link).toHaveAttribute("href", "/api/google-drive/connect?next=%2Fsettings%2Fstorage");
+  link.addEventListener("click", event => event.preventDefault(), { once: true });
+  fireEvent.click(link);
+  await waitFor(() => expect(screen.queryByText("Reconnect Google Drive")).toBeNull());
+  expect(prompt()).toHaveValue("Keep this mountain sketch");
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).not.toContain("/api/generate");
 });

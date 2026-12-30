@@ -13,7 +13,23 @@ export type SaveOutput = {
 };
 export type SaveBatch = { id: string; owner_id: string; destination: SaveDestination; run_metadata: Record<string, unknown>; state: "open" | "deleted" };
 export type SaveSummary = { imageId: string; outputId: string; state: SaveOutput["state"] };
-export type GenerationSaveRecovery = { ownerId: string; batchId: string; outputs: SaveSummary[] };
+export type GenerationSaveRecovery = { ownerId: string; batchId: string; resolvedWithoutImage?: number[]; outputs: SaveSummary[] };
 export function saveSummary(output: SaveOutput): SaveSummary {
   return { imageId: output.id, outputId: output.output_id, state: output.state };
+}
+
+// Only a matching terminal receipt can release retained image bytes.
+export function readSaveReceipt(value: unknown, status: number, expected: SaveSummary): SaveSummary | null {
+  if (!value || typeof value !== "object" ||
+      !("imageId" in value) || value.imageId !== expected.imageId ||
+      !("outputId" in value) || value.outputId !== expected.outputId ||
+      !("state" in value)) return null;
+
+  const { state } = value;
+  if ((state === "saved" && status === 200) ||
+      (state === "deleted" && status === 410) ||
+      ((state === "pending" || state === "saving" || state === "failed") && (status === 202 || status === 503))) {
+    return { imageId: expected.imageId, outputId: expected.outputId, state };
+  }
+  return null;
 }

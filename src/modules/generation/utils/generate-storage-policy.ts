@@ -1,3 +1,4 @@
+import { storageConnectionAction } from "@/modules/storage/connection";
 import type {
   DrivePreflightResponse,
   GateDialog,
@@ -30,15 +31,17 @@ async function ensureDriveStorageReady({
     const preflight = await loadDrivePreflight();
     if (!preflight || (!preflight.canSave && !preflight.warning)) throw Error("Storage check unavailable");
     if (preflight.canSave) return true;
+    const storageAction = storageConnectionAction(preflight);
 
     return openGateDialog({
       title: "Drive save unavailable",
       description: `${preflight.warning} You can still generate, but download images you want to keep.`,
       confirmLabel: "Generate anyway",
-      cancelLabel: preflight.reconnectRequired ? "Reconnect first" : preflight.connected ? "Cancel" : "Connect storage",
-      cancelHref: preflight.reconnectRequired || !preflight.connected ? "/settings/storage" : undefined,
+      storageAction,
+      cancelLabel: storageAction === "reconnect" ? "Reconnect first" : storageAction === "connect" ? "Connect storage" : "Cancel",
+      cancelHref: storageAction ? "/settings/storage" : undefined,
       variant: "warning",
-      icon: preflight.reconnectRequired ? "drive" : "warning",
+      icon: storageAction === "reconnect" ? "drive" : "warning",
     });
   } catch {
     return openGateDialog({

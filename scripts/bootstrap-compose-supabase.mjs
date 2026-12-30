@@ -203,6 +203,7 @@ async function main() {
    applySql("Canvas Gallery links", path.join(repoRoot, "supabase", "migrations", "202612220001_canvas_gallery_links.sql"));
    applySql("Generation queue", path.join(repoRoot, "supabase", "migrations", "202612220002_generation_jobs.sql"));
    applySql("Generation worker health", path.join(repoRoot, "supabase", "migrations", "202612220003_generation_worker_health.sql"));
+  applySql("Model verification receipts", path.join(repoRoot, "supabase", "migrations", "202612270002_model_verifications.sql"));
   applyConnectSetupFoundation();
 
   console.log("Verifying required extensions...");

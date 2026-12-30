@@ -11,9 +11,10 @@ type SaveNoticeProps = {
   detail?: ReactNode;
   retry?: () => void;
   busy?: boolean;
+  unconfirmed?: boolean;
 };
 
-export function SaveNotice({ title, detail, retry, busy }: SaveNoticeProps) {
+export function SaveNotice({ title, detail, retry, busy, unconfirmed }: SaveNoticeProps) {
   const [dismissed, setDismissed] = useState(false);
   const [paused, setPaused] = useState(false);
 
@@ -38,8 +39,8 @@ export function SaveNotice({ title, detail, retry, busy }: SaveNoticeProps) {
           key="save"
           title={title}
           description={detail}
-          status={retry ? "error" : "information"}
-          icon={retry ? RiErrorWarningLine : RiCheckboxCircleLine}
+          status={retry || unconfirmed ? "error" : "information"}
+          icon={retry || unconfirmed ? RiErrorWarningLine : RiCheckboxCircleLine}
           introDelay={0}
           dismissed={dismissed}
           onDismiss={() => setDismissed(true)}

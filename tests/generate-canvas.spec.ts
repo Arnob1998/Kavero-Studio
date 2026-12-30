@@ -1,4 +1,6 @@
 ﻿import { expect, test, type Page } from "@playwright/test";
+import { simulateDriveReconnect } from "./storage-fixture";
+import { signInForGeneration, verifySaveRetry } from "./save-retry";
 
 // Opt in only on an isolated deployment with a fixture image gateway and a disposable password account.
 test.skip(process.env.KAVERO_E2E_FIXTURE !== "1" || process.env.KAVERO_E2E_QUEUE === "1", "Requires an isolated generation fixture");
@@ -9,22 +11,46 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 async function submit(page: Page, name: string) {
   await button(page, name).click();
   if (process.env.KAVERO_E2E_RECONNECT === "1") {
-    await expect(page.getByRole("link", { name: "Reconnect first" })).toHaveAttribute("href", "/settings/storage", { timeout: 20000 });
+    await expect(button(page, "Reconnect first")).toBeEnabled({ timeout: 20000 });
     await button(page, "Generate anyway").click();
   }
 }
 
 test.beforeEach(async ({ page, baseURL }) => {
   expect(new URL(baseURL!).hostname).toMatch(/^(127\.0\.0\.1|localhost)$/);
-  await page.goto("/auth/login?next=/generate");
-  await page.locator("input[type=email]").fill(process.env.KAVERO_E2E_EMAIL!);
-  await page.locator("input[type=password]").fill(process.env.KAVERO_E2E_PASSWORD!);
-  await page.locator("button[type=submit]").click();
-  await page.waitForURL("**/generate");
+  await signInForGeneration(page);
   await expect(page.getByRole("group", { name: "Generation models" })).toContainText("Nano Banana", { timeout: 30000 });
   await page.getByRole("textbox", { name: "Prompt", exact: true }).fill("A teal poster");
   await button(page, "Images per run").click();
   await button(page, "1").click();
+});
+
+test("reconnects storage in another tab and preserves the Generate draft", async ({ page, context }) => {
+  test.skip(process.env.KAVERO_E2E_STORAGE !== "1", "Requires the disposable storage fixture");
+  const prompt = page.getByRole("textbox", { name: "Prompt", exact: true });
+  await prompt.fill("Preserve this unsent sketch");
+  const originalUrl = page.url();
+  let generations = 0;
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/api/generate")) generations++;
+  });
+  await simulateDriveReconnect(page);
+  await context.route("**/api/google-drive/connect**", route => route.fulfill({
+    contentType: "text/plain", body: "Local authorization fixture",
+  }));
+  await button(page, "Generate").click();
+  await button(page, "Reconnect first").click({ timeout: 20000 });
+  const link = page.getByRole("link", { name: "Continue with Google" });
+  await expect(link).toHaveAttribute("href", "/api/google-drive/connect?next=%2Fsettings%2Fstorage");
+  const [tab] = await Promise.all([context.waitForEvent("page"), link.click()]);
+  try {
+    await expect(tab.getByText("Local authorization fixture")).toBeVisible();
+    expect(await tab.evaluate(() => window.opener === null)).toBe(true);
+  } finally { await tab.close(); }
+  await expect(page).toHaveURL(originalUrl);
+  await expect(prompt, "Reconnect must preserve the unsent prompt").toHaveValue("Preserve this unsent sketch");
+  await expect(button(page, "Generate")).toBeEnabled();
+  expect(generations).toBe(0);
 });
 
 test("saves a variation and reopens its editable Canvas design", async ({ page }) => {
@@ -119,4 +145,9 @@ test("recovers a lost generation response after reload without submitting twice"
   await button(page, "Open saved images").click();
   await expect(page.getByAltText("Generated variation 1")).toHaveAttribute("src", original, { timeout: 20000 });
   expect(calls).toBe(1);
+});
+
+test("recovers a failed synchronous save after reload without regenerating", async ({ page }) => {
+  test.skip(process.env.KAVERO_E2E_FAIL_SAVE !== "1", "Requires one failed Gallery insert for this prompt");
+  await verifySaveRetry(page, false, () => submit(page, "Generate"));
 });

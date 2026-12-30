@@ -15,7 +15,7 @@ export function pngCRC(bytes: Uint8Array) {
 }
 
 /** Only the pinned engine's single, non-interlaced 512px RGB/RGBA PNG contract. */
-export function validateLocalPNG(input: Uint8Array) {
+export function validateLocalPNG(input: Uint8Array, requireVariation = false) {
   const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
   const reject = () => { throw new Error("invalid-local-image"); };
   if (bytes.length < 57 || bytes.length > LOCAL_IMAGE_MAX_BYTES || !bytes.subarray(0, 8).equals(signature)) reject();
@@ -75,5 +75,6 @@ export function validateLocalPNG(input: Uint8Array) {
       pixels[at] = (decoded[y * (stride + 1) + x + 1] + predictor) & 255;
     }
   }
+  if (requireVariation && !pixels.some((value, index) => index % channels < 3 && value !== pixels[index % channels])) reject();
   return { sha256: createHash("sha256").update(bytes).digest("hex"), sizeBytes: bytes.length, width: 512 as const, height: 512 as const, mimeType: "image/png" as const };
 }

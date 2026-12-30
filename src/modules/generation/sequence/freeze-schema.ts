@@ -41,10 +41,22 @@ const sequenceRunActionBase = z.object({
   expectedVersion: z.number().int().min(1),
 });
 
+const frameRenderSchema = z.object({
+  count: z.literal(1),
+  schema: z.literal("none"),
+  thinking: z.string().min(1).max(64),
+  aspectRatio: z.string().min(1).max(64),
+  imageSize: z.string().min(1).max(64),
+  quality: z.string().min(1).max(64),
+  background: z.enum(["auto", "opaque", "transparent"]),
+  referenceImages: z.array(sequencePlannerReferenceSchema.pick({ id: true, mimeType: true })).max(8),
+});
+
 export const sequenceRunActionSchema = z.discriminatedUnion("action", [
   sequenceRunActionBase.extend({ action: z.literal("start") }),
   sequenceRunActionBase.extend({
     action: z.literal("attempt-start"),
+    render: frameRenderSchema,
     frameId: z.string().trim().min(1).max(80),
     attemptId: z.string().uuid(),
     replacesOutputId: z.string().uuid().nullable().optional(),

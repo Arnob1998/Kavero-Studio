@@ -1,3 +1,4 @@
+import { finishPromptTemplateSave } from "@/modules/templates/prompt-template-save";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -55,14 +56,8 @@ export async function PATCH(request: Request, context: RouteContext) {
     .eq("id", id)
     .eq("user_id", user.id);
   if (parsed.data.expectedUpdatedAt) query.eq("updated_at", parsed.data.expectedUpdatedAt);
-  const { data, error } = await query.select(promptTemplateColumns).maybeSingle();
-
-  if (error) {
-    return NextResponse.json({ error: "Unable to update prompt template. Uploaded references are retained for retry.", preparedReferences }, { status: 500 });
-  }
-  if (!data) return NextResponse.json({ error: "This prompt changed or was removed. Reload the page before saving.", preparedReferences }, { status: 409 });
-
-  return NextResponse.json({ promptTemplate: data });
+  const write = query.select(promptTemplateColumns).maybeSingle();
+  return finishPromptTemplateSave(write, preparedReferences);
 }
 
 export async function DELETE(request: Request, context: RouteContext) {

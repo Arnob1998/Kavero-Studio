@@ -1,3 +1,4 @@
+import * as evidence from "@/modules/model-providers/server/operation-evidence";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { generateContent, getUserProviderApiKey, getUser, maybeSingle, getModelGatewayConfig, chatCompletions, prepareLiteLlmRuntimeRequest, resolveChatOrchestrationRuntimeCredentials, logModelGatewayEvent } = vi.hoisted(() => ({
@@ -103,7 +104,21 @@ beforeEach(() => {
   });
 });
 
+// Existing transport and persistence cases assume the deployment passed its probe.
+beforeEach(() => {
+  const checked = vi.spyOn(evidence, "requireEvidence").mockReturnValue(null);
+  return () => checked.mockRestore();
+});
+
 describe("POST /api/sequence/plan", () => {
+  it("blocks missing capability evidence before provider traffic", async () => {
+    vi.mocked(evidence.requireEvidence).mockRestore();
+    const response = await POST(request());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({code:"verification-required", error:expect.stringMatching(/verif/i)});
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
   it("requires authentication before parsing or provider traffic", async () => {
     getUser.mockResolvedValue({ data: { user: null }, error: null });
     const response = await POST(request());

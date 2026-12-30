@@ -1,3 +1,4 @@
+import { requireSequenceEvidence } from "@/modules/model-providers/server/operation-evidence";
 import { createClient } from "@/lib/supabase/server";
 import { getResolvedModelProviderPreferences } from "@/modules/model-providers";
 import { getImageModelCapabilities } from "@/modules/model-providers/image-capabilities";
@@ -9,11 +10,14 @@ import {
   failSequenceAttempt,
   freezeSequenceRunSchema,
   requestSequenceCancellation,
+  sequenceRecoveryAttempt,
+  hasFailedSequenceDispatch,
+  recoverSequenceOutput,
   keepPreviousSequenceOutputs,
   resumeSequenceExecution,
   replaceSequenceReference,
   scheduleSequenceRegeneration,
-  selectSequenceReferences,
+  sequenceFrameInputs,
   SEQUENCE_PRODUCT_LIMITS,
   sequenceRunActionSchema,
   succeedSequenceAttempt,
@@ -64,6 +68,8 @@ export async function POST(request: Request) {
   }
 
   const now = new Date().toISOString();
+  const blocked = await requireSequenceEvidence(input.plannerModelAlias, input.imageModelAlias, input.references.map(item=>item.mimeType),user.id);
+  if (blocked) return blocked;
   const sequenceId = crypto.randomUUID();
   const revisionId = crypto.randomUUID();
   const record: SequencePersistenceRecord = {
@@ -180,6 +186,23 @@ export async function PUT(request: Request) {
       plannerImages: plan.references.map((reference) => ({ mimeType: reference.source.mimeType, byteSize: reference.source.byteSize })),
       executionUsesReferences: plan.references.length > 0,
     });
+    if (input.action === "attempt-start") {
+      const frame = plan.frames.find(candidate => candidate.id === input.frameId);
+      const image = getImageModelCapabilities(plan.imageModelAlias);
+      if (!frame || !image?.selectable) return jsonError("The frozen frame is unavailable.", 409);
+      const inputs = sequenceFrameInputs(plan, frame, current.outputs, image.maximumReferenceImages);
+      if (!inputs.matches(input.render.referenceImages)) {
+        return jsonError("Frame references changed. Reload the sequence before continuing.", 409);
+      }
+    }
+    const blocked = await requireSequenceEvidence(
+      plan.plannerModelAlias,
+      plan.imageModelAlias,
+      plan.references.map(item => item.source.mimeType),
+      user.id,
+      input.action === "attempt-start" ? input.render : undefined,
+    );
+    if (blocked) return blocked;
     if (issues.length > 0) return jsonError("The frozen models are no longer eligible for Sequence.", 409, issues);
   }
 
@@ -188,8 +211,7 @@ export async function PUT(request: Request) {
   if (input.action === "start") {
     next = beginSequenceExecution(current, now);
   } else if (input.action === "attempt-start") {
-    const prior = [...current.attempts].reverse().find(attempt => attempt.frameId === input.frameId);
-    if (prior?.status === "failed") return jsonError("The previous frame outcome is unresolved. Recover its saved result instead of starting another paid attempt.", 409, { code: "provider-outcome-unknown" });
+    if (hasFailedSequenceDispatch(current, input.frameId)) return jsonError("The previous frame outcome is unresolved. Recover its saved result instead of starting another paid attempt.", 409, { code: "provider-outcome-unknown" });
     const result = beginSequenceAttempt({
       record: current,
       frameId: input.frameId,
@@ -212,15 +234,8 @@ export async function PUT(request: Request) {
     }
     const imageCapabilities = getImageModelCapabilities(activePlan.imageModelAlias);
     if (!imageCapabilities?.selectable) return jsonError("The frozen image model is unavailable.", 409);
-    const selected = selectSequenceReferences({
-      frame,
-      frames: activePlan.frames,
-      references: activePlan.references,
-      outputs: current.outputs,
-      maximumReferences: imageCapabilities.maximumReferenceImages,
-    });
-    const expectedReferenceIds = selected.filter((item) => item.kind === "reference").map((item) => item.id);
-    const expectedSourceIds = selected.filter((item) => item.kind === "prior-output").map((item) => item.id);
+    const { referenceIds: expectedReferenceIds, sourceOutputIds: expectedSourceIds } =
+      sequenceFrameInputs(activePlan, frame, current.outputs, imageCapabilities.maximumReferenceImages);
     if (JSON.stringify(expectedReferenceIds) !== JSON.stringify(input.referenceIds)
       || JSON.stringify(expectedSourceIds) !== JSON.stringify(input.sourceOutputIds)) {
       return jsonError("Generated output references do not match the frozen plan.", 409);
@@ -277,15 +292,13 @@ export async function PUT(request: Request) {
   } else if (input.action === "cancel") {
     next = requestSequenceCancellation(current, now);
   } else if (input.action === "resume") {
-    const prior = [...current.attempts].reverse().find(attempt => attempt.frameId === current.execution.nextFrameId);
-    if (prior?.status === "failed") return jsonError("The previous frame outcome is unresolved. Recover saved history before continuing.", 409, { code: "provider-outcome-unknown" });
+    if (hasFailedSequenceDispatch(current)) return jsonError("The previous frame outcome is unresolved. Recover saved history before continuing.", 409, { code: "provider-outcome-unknown" });
     next = resumeSequenceExecution(current, now);
   } else if (input.action === "keep-previous") {
     next = keepPreviousSequenceOutputs(current, now);
   } else if (input.action === "recover") {
-    const attempt = current.attempts.find((candidate) => candidate.status === "running")
-      ?? [...current.attempts].reverse().find(candidate => candidate.status === "failed" && !candidate.retryable && candidate.frameId === current.execution.nextFrameId);
-    if (!["running", "failed", "partially-complete"].includes(current.execution.status) || !attempt?.startedAt) return jsonError("No interrupted attempt needs recovery.", 409);
+    const attempt = sequenceRecoveryAttempt(current);
+    if (!attempt?.startedAt) return jsonError("No interrupted attempt needs recovery.", 409);
     if (attempt.status === "running" && Date.now() - new Date(attempt.startedAt).getTime() < 180_000) {
       return jsonError("The frame may still be generating. Try recovery after three minutes.", 409, { code: "attempt-still-active" });
     }
@@ -293,12 +306,7 @@ export async function PUT(request: Request) {
     const frame = plan?.frames.find((candidate) => candidate.id === attempt.frameId);
     const capability = plan ? getImageModelCapabilities(plan.imageModelAlias) : null;
     if (!plan || !frame || !capability?.selectable) return jsonError("Frozen frame is unavailable for recovery.", 409);
-    const selected = selectSequenceReferences({
-      frame, frames: plan.frames, references: plan.references, outputs: current.outputs,
-      maximumReferences: capability.maximumReferenceImages,
-    });
-    const referenceIds = selected.filter((item) => item.kind === "reference").map((item) => item.id);
-    const sourceOutputIds = selected.filter((item) => item.kind === "prior-output").map((item) => item.id);
+    const { referenceIds, sourceOutputIds } = sequenceFrameInputs(plan, frame, current.outputs, capability.maximumReferenceImages);
     const { data: savedRun, error: runError } = await supabase.from("generation_runs")
       .select("id, settings")
       .eq("user_id", user.id)
@@ -324,12 +332,8 @@ export async function PUT(request: Request) {
         .maybeSingle<{ id: string }>();
       if (imageError) return jsonError("Unable to check saved frame image.", 500);
       if (savedImage) {
-        const recoveryBase: SequencePersistenceRecord = attempt.status === "failed" ? {
-          ...current, attempts: current.attempts.map(candidate => candidate.id === attempt.id ? { ...candidate, status: "running" as const, errorCode: null, finishedAt: null } : candidate),
-          execution: { ...current.execution, status: "running" },
-        } : current;
-        next = succeedSequenceAttempt({
-          record: recoveryBase, attemptId: attempt.id, finishedAt: now,
+        next = recoverSequenceOutput({
+          record: current, attemptId: attempt.id, finishedAt: now,
           output: {
             id: crypto.randomUUID(), sequenceId: current.id, frameId: frame.id, planRevisionId: plan.id,
             attemptId: attempt.id, generatedImageId: savedImage.id, modelAlias: plan.imageModelAlias,

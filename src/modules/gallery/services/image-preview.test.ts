@@ -2,9 +2,19 @@ import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { galleryImagePreview, galleryPreviewWidth } from "./image-preview";
 
+// Next loads its own native image library first. On Windows, incompatible
+// versions can break Gallery resizing even when each works in isolation.
+const requireFromApp = await vi.hoisted(async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  createRequire(require.resolve("next"))("sharp");
+  return require;
+});
+
 let sequence = 0;
 const identity = () => ({ owner: "owner", image: `fixture-${++sequence}`, source: { objectKey: "original" } });
-const png = () => sharp({ create: { width: 100, height: 50, channels: 4, background: "#3388ff88" } }).png().toBuffer();
+const { pngFixture } = requireFromApp("../../../../scripts/local-generation/png-fixture.mjs");
+const png = (): Buffer => pngFixture({ width: 100, height: 50 });
 const source = (bytes: Buffer) => new Response(new Uint8Array(bytes), { headers: { "Content-Type": "image/png" } });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
@@ -28,9 +38,10 @@ describe("authorized Gallery previews", () => {
     process.stdout.write(JSON.stringify({ fixture: "1536x1024 deterministic RGB PNG", originalBytes: original.length, previewBytes: bytes.length, repeatedOriginalReads: load.mock.calls.length }) + "\n");
   });
   it("deduplicates concurrent previews but separates owners, source identity and sizes", async () => {
-    const bytes = await png(); const load = vi.fn(async () => source(bytes)); const id = identity();
+    const bytes = png(); const load = vi.fn(async () => source(bytes)); const id = identity();
     const responses = await Promise.all([galleryImagePreview(id, 320, load), galleryImagePreview(id, 320, load)]);
     expect(load).toHaveBeenCalledOnce();
+    expect(responses[0].status).toBe(200);
     expect(responses[0].headers.get("Cache-Control")).toBe("private, no-store");
     expect(responses[0].headers.get("Vary")).toBe("Cookie, Authorization");
     expect(await responses[0].arrayBuffer()).toEqual(await responses[1].arrayBuffer());
@@ -40,7 +51,7 @@ describe("authorized Gallery previews", () => {
     expect(load).toHaveBeenCalledTimes(4);
   });
   it("expires previews after 60 seconds and preserves original responses", async () => {
-    const bytes = await png(); const load = vi.fn(async () => source(bytes)); const id = identity();
+    const bytes = png(); const load = vi.fn(async () => source(bytes)); const id = identity();
     await galleryImagePreview(id, 320, load); const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now + 60_001);
     await galleryImagePreview(id, 320, load); expect(load).toHaveBeenCalledTimes(2);
@@ -67,7 +78,7 @@ describe("authorized Gallery previews", () => {
     expect((await galleryImagePreview(identity(), 320, async () => source(huge))).status).toBe(422);
   });
   it("allows two active source loads and at most sixteen queued previews", async () => {
-    const bytes = await png(); let release!: () => void;
+    const bytes = png(); let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     const load = vi.fn(async () => { await gate; return source(bytes); });
     const work = Array.from({ length: 18 }, () => galleryImagePreview(identity(), 320, load));

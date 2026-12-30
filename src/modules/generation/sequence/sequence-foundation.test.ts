@@ -7,11 +7,13 @@ import {
   beginSequenceExecution,
   buildSequenceFramePrompt,
   calculateAffectedFrameIds,
+  canResumePaidSequence,
   failSequenceAttempt,
   keepPreviousSequenceOutputs,
   replaceSequenceReference,
   requestSequenceCancellation,
   resumeSequenceExecution,
+  recoverSequenceOutput,
   scheduleSequenceRegeneration,
   selectSequenceReferences,
   SEQUENCE_PRODUCT_LIMITS,
@@ -170,7 +172,7 @@ describe("sequence reference policy", () => {
 });
 
 describe("sequence persistence state", () => {
-  function record(): SequencePersistenceRecord {
+  function record(status: "running" | "awaiting-approval" = "running"): SequencePersistenceRecord {
     return {
       schemaVersion: 1,
       id: "sequence-1",
@@ -196,7 +198,7 @@ describe("sequence persistence state", () => {
         approvedAt: "2026-09-12T09:01:00.000Z",
       }],
       execution: {
-        status: "running",
+        status,
         activePlanRevisionId: "revision-1",
         nextFrameId: "frame-1",
         imageCallsUsed: 0,
@@ -259,7 +261,7 @@ describe("sequence persistence state", () => {
   });
 
   it("bounds execution, preserves partial success, and resumes without repeating accepted frames", () => {
-    const started = beginSequenceExecution(record(), "2026-09-12T10:00:00.000Z");
+    const started = beginSequenceExecution(record("awaiting-approval"), "2026-09-12T10:00:00.000Z");
     const first = beginSequenceAttempt({
       record: started,
       frameId: "frame-1",
@@ -314,7 +316,7 @@ describe("sequence persistence state", () => {
   });
 
   it("stops new calls after cancellation and enforces dependency, retry, call, and concurrency bounds", () => {
-    const initial = record();
+    const initial = record("awaiting-approval");
     const base = {
       ...initial,
       planRevisions: [{
@@ -354,8 +356,43 @@ describe("sequence persistence state", () => {
     })).toEqual({ ok: false, reason: "image-call-limit" });
   });
 
+  it("cannot resume a cancelled frame with an unconfirmed provider outcome", () => {
+    const begun = beginSequenceAttempt({
+      record: beginSequenceExecution(record("awaiting-approval"), "2026-09-12T10:00:00Z"),
+      frameId: "frame-1", attemptId: "attempt-1", startedAt: "2026-09-12T10:00:01Z",
+    });
+    if (!begun.ok) throw new Error(begun.reason);
+    const stopped = failSequenceAttempt({
+      record: requestSequenceCancellation(begun.record, "2026-09-12T10:00:02Z"),
+      attemptId: "attempt-1", finishedAt: "2026-09-12T10:00:03Z",
+      errorCode: "provider_outcome_unknown", retryable: false,
+    });
+    expect(resumeSequenceExecution(stopped, "2026-09-12T10:00:04Z")).toBe(stopped);
+  });
+
+  it("settles a late final image once without offering another frame after cancellation", () => {
+    const base = record();
+    const revision = base.planRevisions[0];
+    const begun = beginSequenceAttempt({
+      record: { ...base, planRevisions: [{ ...revision, frames: revision.frames.slice(0, 1) }] },
+      frameId: "frame-1", attemptId: "attempt-1", startedAt: "2026-09-12T10:00:01Z",
+    });
+    if (!begun.ok) throw new Error(begun.reason);
+    const stopped = failSequenceAttempt({
+      record: requestSequenceCancellation(begun.record, "2026-09-12T10:00:02Z"),
+      attemptId: "attempt-1", finishedAt: "2026-09-12T10:00:03Z",
+      errorCode: "provider_outcome_unknown", retryable: false,
+    });
+    const settlement = { record: stopped, attemptId: "attempt-1", output: output({ acceptedAt: null }), finishedAt: "2026-09-12T10:02:00Z" };
+    expect(recoverSequenceOutput({ ...settlement, output: output({ planRevisionId: "older" }) })).toBe(stopped);
+    const settled = recoverSequenceOutput(settlement);
+    expect(settled.execution).toMatchObject({ status: "complete", nextFrameId: null, imageCallsUsed: 1 });
+    expect(settled.attempts[0]).toMatchObject({ status: "succeeded", errorCode: null });
+    expect(recoverSequenceOutput({ ...settlement, record: settled })).toBe(settled);
+  });
+
   it("lets an in-flight frame finish after cancellation but never advances to another call", () => {
-    const started = beginSequenceExecution(record(), "2026-09-12T10:00:00.000Z");
+    const started = beginSequenceExecution(record("awaiting-approval"), "2026-09-12T10:00:00.000Z");
     const begun = beginSequenceAttempt({
       record: started,
       frameId: "frame-1",
@@ -371,6 +408,9 @@ describe("sequence persistence state", () => {
       finishedAt: "2026-09-12T10:00:30.000Z",
     });
     expect(stopped.execution).toMatchObject({ status: "cancelled", nextFrameId: "frame-2" });
+    expect(canResumePaidSequence(stopped)).toBe(true);
+    const resumed = resumeSequenceExecution(stopped, "2026-09-12T10:01:00Z");
+    expect(resumed.execution).toMatchObject({ status: "running", nextFrameId: "frame-2", imageCallsUsed: 1 });
     expect(beginSequenceAttempt({
       record: stopped,
       frameId: "frame-2",

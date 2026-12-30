@@ -29,7 +29,7 @@ import { useEditor } from "@/modules/canvas/state/context";
 import { gradientCss, defaultGradientConfig, type GradientConfig } from "@/modules/canvas/utils/gradient-utils";
 import { uploadCanvasAsset } from "@/modules/assets/canvas-assets";
 import { BLEND_MODES, type BlendMode } from "@/modules/canvas/actions/canvas-tool-registry";
-import { normalizeRotationDegrees, roundSignedRotationDegrees } from "@/modules/canvas/utils/rotation";
+import { roundSignedRotationDegrees } from "@/modules/canvas/utils/rotation";
 
 const FONT_FAMILIES = [
   "Inter",
@@ -710,7 +710,7 @@ export function RightSidebar() {
               step="1"
               className={rangeInputClass}
               value={rotationAngle}
-              onInput={(event) => updateSelectedObject({ angle: normalizeRotationDegrees(Number((event.target as HTMLInputElement).value)) })}
+              onInput={(event) => updateSelectedObject({ angle: Number((event.target as HTMLInputElement).value) })}
             />
             <div className="grid grid-cols-[1fr_auto] gap-2">
               <input
@@ -721,7 +721,7 @@ export function RightSidebar() {
                 value={rotationAngle}
                 onInput={(event) => {
                   const value = Number((event.target as HTMLInputElement).value);
-                  if (Number.isFinite(value)) updateSelectedObject({ angle: normalizeRotationDegrees(value) });
+                  if (Number.isFinite(value)) updateSelectedObject({ angle: value });
                 }}
                 aria-label="Rotation degrees"
               />

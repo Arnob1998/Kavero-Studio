@@ -1,4 +1,5 @@
 "use client";
+import { inspectLocalSource } from "../registry";
 import { ArrowRight, Box, ExternalLink, FileBadge2 } from 'lucide-react';
 import type { HubSnapshot, HubLicense } from './model-hub-contract';
 import styles from './model-hub.module.css';
@@ -7,8 +8,14 @@ export function recipeStatus(value: string) {
 }
 const roleLabel = (role: string) => ({ "image-weights": "Image model", "text-encoder": "Text encoder", vae: "VAE", engine: "Engine" } as Record<string, string>)[role] ?? role;
 export function Inspection({ snapshot, onLicense, onVariant, disabled }: { snapshot: HubSnapshot; onLicense: (title: string, value: HubLicense | null) => void; onVariant: (file: string) => void; disabled: boolean }) {
+  const facts = inspectLocalSource(snapshot);
   return <>
     <dl className={styles.facts}>
+      <div><dt>Publisher task</dt><dd><bdi>{facts.publisherTask ?? "Unknown"}</bdi></dd></div>
+      <div><dt>Recipe architecture</dt><dd>{facts.architecture ?? "Unknown"}</dd></div>
+      <div><dt>File format</dt><dd><bdi>{facts.format ?? "Unknown"}</bdi></dd></div>
+      <div><dt>Token context and output limits</dt><dd>Unknown</dd></div>
+      {facts.prompt.utf16 && <div><dt>Application prompt limit</dt><dd>{facts.prompt.utf16} UTF-16 code units</dd></div>}
       <div><dt>Variant</dt><dd>{snapshot.selectedFile?.name ?? "Not selected"}</dd></div>
       <div><dt>Model size</dt><dd>{snapshot.selectedFile?.bytes != null ? `${(snapshot.selectedFile.bytes / 1024 ** 3).toFixed(2)} GB · weights only` : "Unknown"}</dd></div>
       <div><dt>Revision</dt><dd>{snapshot.revision?.slice(0, 12) ?? "Unverified"}</dd></div>

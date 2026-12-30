@@ -4,7 +4,8 @@ import { AuthCard } from "@/components/application/auth/auth-card";
 import { Button, ButtonLink } from "@/components/base/buttons/button";
 import { Notification } from "@/components/base/notification/notification";
 import { storageSettingsUrl, type StorageResultReason } from "@/modules/storage/connection";
-import { StorageProviderIcon, StorageSpinner } from "./storage-view";
+import { StorageProviderIcon } from "@/modules/storage/components/storage-provider-icon";
+import { StorageSpinner } from "./storage-view";
 
 const copy: Record<StorageResultReason, { title: string; description: string }> = {
   error: { title: "We couldn’t connect your storage", description: "The connection couldn’t be completed. Please try again. Your existing files are safe." },

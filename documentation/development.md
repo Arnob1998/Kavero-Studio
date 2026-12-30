@@ -78,20 +78,33 @@ pnpm gateway:down
 
 ## Architecture
 
-```txt
-src/app                    Next.js routes and API route entrypoints
-src/modules/canvas         Canvas editor runtime
-src/modules/canvas/ai      Canvas AI workflows
-src/modules/generation     Standalone /generate runtime
-src/modules/gallery        Generated image history and Gallery runtime
-src/modules/storage        Managed and connected storage foundation
-src/modules/assets         Canvas asset helpers
-src/modules/editor-panels  Canvas panel UI
-src/lib                    Shared auth, Supabase, Drive, provider-key, and utility code
-supabase                   Schema and local foundation SQL
-docker                     Local Supabase Compose support
-scripts                    Setup, bootstrap, and verification helpers
-```
+Use the [glossary](../GLOSSARY.md) for terms and the decisions on [model evidence](decisions/0001-model-capabilities.md) and [Gallery removal](decisions/0002-gallery-removal.md) for trade-offs.
+
+| User action | Start here | Focused check |
+| --- | --- | --- |
+| Edit or export a canvas | [Editor](../src/modules/canvas/hooks/use-canvas.ts) / [Drafts](../src/modules/canvas/state/drafts.ts) | `pnpm run check:canvas` |
+| Remove a Gallery image or folder | [Removal](../src/modules/gallery/services/claim-gallery-removal.ts) | `pnpm run check:gallery` |
+| Check keyboard access | [Sign-in, account menu and storage dialogs](../tests/keyboard-access.spec.ts) | `node scripts/verify-generation-retry.mjs ui` |
+| Switch accounts or recover a save | [Library](../src/modules/shared/library-query-boundary.tsx) / [Recovery guide](../src/modules/generation/RECOVERY.md) | `pnpm run check:gallery` |
+| Connect storage or retry a write | [Connections](../src/modules/storage/connection.ts) / [Save storage](../src/modules/generation/persistence/save-storage.ts) | `pnpm run check:storage` |
+| Save a prompt template | [Contract](../src/modules/templates/prompt-template-contract.ts) / [Save](../src/modules/templates/prompt-template-save.ts) | `pnpm run check:templates` |
+| Cancel or resume a sequence | [State](../src/modules/generation/sequence/state.ts) / [Runs](../src/app/api/sequence/runs/route.ts) | `pnpm run check:sequence` and `pnpm run check:capabilities` |
+| Check the local renderer | [Hardware](../scripts/local-generation/hardware.mjs) / [Render verification](../scripts/local-generation/capability.mjs) | [Offline fixture](../scripts/verify-local-render.mjs) via `node scripts/verify-local-render.mjs --fixture` |
+| Choose or verify a model | [Registry guide](../src/modules/model-providers/REGISTRY.md) / [Evidence](../src/modules/model-providers/server/operation-evidence.ts) | `pnpm run check:capabilities` and [deployment drill](../tests/model-deployment.spec.ts) via `node scripts/verify-generation-retry.mjs deployment` |
+| Run a local model | [Worker](../scripts/local-generation/worker.mjs) / [Device check](../scripts/local-generation/capability.mjs) | `pnpm run check:capabilities` and a render on the target device |
+| Save or delete concurrently | [Database checks](../scripts/check-database.mjs) | `pnpm run check:database` |
+
+### Focused verification
+
+Run `pnpm run check:quality` from the project root with Node 24.11.1 and pnpm 11.5.2. See [package scripts](../package.json) for the current suites and the [main](../.dependency-cruiser.cjs) and [client](../.dependency-cruiser.client.cjs) rules for import restrictions.
+
+**Database verification is separate.** The quality command tests the database runner with simulated results. Run `pnpm run check:database` with Docker for the isolated SQL and concurrency checks. See the [CI jobs](../.github/workflows/gallery-recovery.yml).
+
+### Browser drills
+
+For Canvas edits, run `node scripts/verify-canvas-edit.mjs` with Playwright Chromium. The [fixture](../scripts/canvas-edit-fixture.mjs) checks undo, redo, draft reload and exported pixels. Remote sync needs separate verification.
+
+For save recovery, use Docker Compose and Playwright Chromium with the [recovery drills](../src/modules/generation/RECOVERY.md#browser-drills). These use disposable accounts and simulated providers. Live provider access and billing need separate evidence.
 
 ## Checks and alternative services
 
@@ -136,6 +149,10 @@ pnpm supabase:local:smoke
 | `pnpm dev` | Start the Next.js development server. |
 | `pnpm build` | Build for production. |
 | `pnpm start` | Start the production server. |
+| `pnpm run check:quality` | Run the [local quality checks](#focused-verification). |
+| `pnpm run check:database` | Run the separate database integration checks with Docker. |
+| `pnpm run check:architecture` | Check runtime imports and [queue write ownership](../scripts/check-job-writes.mjs). |
+| `pnpm run check:docs` | Check local Markdown links and documented script names. |
 | `pnpm test` | Run Vitest. |
 | `pnpm test:smoke` | Run Playwright smoke tests. |
 

@@ -103,11 +103,15 @@ export async function cleanupPromptReferences(admin: Admin, ownerId: string) {
       await deletePromptReferenceObject(ownerId, file.storage_ref);
       removed = true;
     } catch {}
-    const finish = await admin.rpc("finish_prompt_reference_cleanup", {
-      p_user_id: ownerId, p_id: file.id, p_token: file.cleanup_token, p_deleted: removed,
-    });
-    if (!removed || finish.error) pending++;
-    else deleted++;
+    try {
+      const finish = await admin.rpc("finish_prompt_reference_cleanup", {
+        p_user_id: ownerId, p_id: file.id, p_token: file.cleanup_token, p_deleted: removed,
+      });
+      if (!removed || finish.error) pending++;
+      else deleted++;
+    } catch {
+      pending++;
+    }
   }
   return { deleted, pending };
 }
